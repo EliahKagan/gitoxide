@@ -72,8 +72,8 @@ struct Handler {
     continuing_authentication_header: bool,
     /// Last non-success status reported to the caller, or `200` for a successful transfer.
     last_status: usize,
-    /// The error for the current 407 response, which curl may still answer by retrying with proxy credentials.
-    proxy_auth_failure: Option<io::Error>,
+    /// The error for the current 401 or 407 response, held until it is known to be the final response.
+    held_error: Option<io::Error>,
     /// Redirect policy configured for the current request sequence.
     follow: FollowRedirects,
     /// Per-request redirect behavior.
@@ -93,7 +93,7 @@ impl Handler {
         self.authentication.www_authenticate.clear();
         self.continuing_authentication_header = false;
         self.last_status = 0;
-        self.proxy_auth_failure = None;
+        self.held_error = None;
         self.follow = FollowRedirects::default();
         self.redirect_action = RedirectAction::Stop;
     }
@@ -112,9 +112,9 @@ impl Handler {
         }
     }
 
-    /// Report a pending 407 once curl delivers its body or finishes, as curl skips the body of a response it retries.
-    fn report_proxy_auth_failure(&mut self) {
-        if let Some((err, writer)) = self.proxy_auth_failure.take().zip(self.send_header.as_mut()) {
+    /// Report a held error once curl delivers its body or finishes, as curl skips the body of a response it retries.
+    fn report_held_error(&mut self) {
+        if let Some((err, writer)) = self.held_error.take().zip(self.send_header.as_mut()) {
             writer.channel.send(Err(err)).ok();
         }
     }
@@ -307,7 +307,7 @@ fn normalize_url_path(path: &str) -> String {
 
 impl curl::easy::Handler for Handler {
     fn write(&mut self, data: &[u8]) -> std::result::Result<usize, curl::easy::WriteError> {
-        self.report_proxy_auth_failure();
+        self.report_held_error();
         drop(self.send_header.take()); // signal header readers to stop trying
         match self.send_data.as_mut() {
             Some(writer) => writer.write_all(data).map(|_| data.len()).or_else(|err| {
@@ -335,16 +335,13 @@ impl curl::easy::Handler for Handler {
         }
         let header_block_is_done = matches!(data, b"\r\n" | b"\n");
         if header_block_is_done {
+            if self.current_status == Some(401) {
+                self.held_error = Some(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    std::mem::take(&mut self.authentication),
+                ));
+            }
             if let Some(writer) = self.send_header.as_mut() {
-                if self.current_status == Some(401) {
-                    writer
-                        .channel
-                        .send(Err(io::Error::new(
-                            io::ErrorKind::PermissionDenied,
-                            std::mem::take(&mut self.authentication),
-                        )))
-                        .ok();
-                }
                 writer.write_all(data).ok();
             }
             self.checked_status = false;
@@ -362,7 +359,7 @@ impl curl::easy::Handler for Handler {
         } else {
             self.checked_status = true;
             self.last_status = 200;
-            self.proxy_auth_failure = None;
+            self.held_error = None;
             self.current_status = Handler::parse_status_inner(data).ok();
             self.authentication.www_authenticate.clear();
             self.continuing_authentication_header = false;
@@ -387,10 +384,10 @@ impl curl::easy::Handler for Handler {
                     err,
                 );
                 match status {
-                    // A 401 needs its headers before the caller can ask a credential helper for credentials.
+                    // A 401 is held at the end of its headers, as the caller needs its challenges.
                     401 => {}
                     // Curl may retry with proxy credentials, so a 407 is reported only if no new response follows.
-                    407 => self.proxy_auth_failure = Some(err),
+                    407 => self.held_error = Some(err),
                     _ => {
                         if let Some(writer) = self.send_header.as_mut() {
                             writer.channel.send(Err(err)).ok();
@@ -662,7 +659,7 @@ pub fn new() -> Worker {
             curl!(handle.http_headers(headers));
 
             let result = handle.perform();
-            handle.get_mut().report_proxy_auth_failure();
+            handle.get_mut().report_held_error();
             if let Err(err) = result {
                 let handler = handle.get_mut();
                 let err = Err(handler.transfer_error(err));
@@ -781,6 +778,7 @@ mod authentication_tests {
                 "headers are consumed without aborting the transfer"
             );
         }
+        handler.report_held_error();
         let error = reader
             .read_to_end(&mut Vec::new())
             .expect_err("401 is reported after all challenges have arrived");

@@ -72,6 +72,8 @@ struct Handler {
     continuing_authentication_header: bool,
     /// Last non-success status reported to the caller, or `200` for a successful transfer.
     last_status: usize,
+    /// The error for the current 407 response, which curl may still answer by retrying with proxy credentials.
+    proxy_auth_failure: Option<io::Error>,
     /// Redirect policy configured for the current request sequence.
     follow: FollowRedirects,
     /// Per-request redirect behavior.
@@ -91,6 +93,7 @@ impl Handler {
         self.authentication.www_authenticate.clear();
         self.continuing_authentication_header = false;
         self.last_status = 0;
+        self.proxy_auth_failure = None;
         self.follow = FollowRedirects::default();
         self.redirect_action = RedirectAction::Stop;
     }
@@ -106,6 +109,13 @@ impl Handler {
                 },
                 err,
             ),
+        }
+    }
+
+    /// Report a pending 407 once curl delivers its body or finishes, as curl skips the body of a response it retries.
+    fn report_proxy_auth_failure(&mut self) {
+        if let Some((err, writer)) = self.proxy_auth_failure.take().zip(self.send_header.as_mut()) {
+            writer.channel.send(Err(err)).ok();
         }
     }
 
@@ -297,6 +307,7 @@ fn normalize_url_path(path: &str) -> String {
 
 impl curl::easy::Handler for Handler {
     fn write(&mut self, data: &[u8]) -> std::result::Result<usize, curl::easy::WriteError> {
+        self.report_proxy_auth_failure();
         drop(self.send_header.take()); // signal header readers to stop trying
         match self.send_data.as_mut() {
             Some(writer) => writer.write_all(data).map(|_| data.len()).or_else(|err| {
@@ -351,6 +362,7 @@ impl curl::easy::Handler for Handler {
         } else {
             self.checked_status = true;
             self.last_status = 200;
+            self.proxy_auth_failure = None;
             self.current_status = Handler::parse_status_inner(data).ok();
             self.authentication.www_authenticate.clear();
             self.continuing_authentication_header = false;
@@ -366,21 +378,24 @@ impl curl::easy::Handler for Handler {
             });
             if let Some((status, err)) = err {
                 self.last_status = status;
-                // A 401 needs its headers before the caller can ask a credential helper for credentials.
-                if status != 401
-                    && let Some(writer) = self.send_header.as_mut()
-                {
-                    writer
-                        .channel
-                        .send(Err(io::Error::new(
-                            if (500..600).contains(&status) && status != 501 {
-                                io::ErrorKind::ConnectionAborted
-                            } else {
-                                io::ErrorKind::Other
-                            },
-                            err,
-                        )))
-                        .ok();
+                let err = io::Error::new(
+                    if (500..600).contains(&status) && status != 501 {
+                        io::ErrorKind::ConnectionAborted
+                    } else {
+                        io::ErrorKind::Other
+                    },
+                    err,
+                );
+                match status {
+                    // A 401 needs its headers before the caller can ask a credential helper for credentials.
+                    401 => {}
+                    // Curl may retry with proxy credentials, so a 407 is reported only if no new response follows.
+                    407 => self.proxy_auth_failure = Some(err),
+                    _ => {
+                        if let Some(writer) = self.send_header.as_mut() {
+                            writer.channel.send(Err(err)).ok();
+                        }
+                    }
                 }
             }
         }
@@ -646,7 +661,9 @@ pub fn new() -> Worker {
             });
             curl!(handle.http_headers(headers));
 
-            if let Err(err) = handle.perform() {
+            let result = handle.perform();
+            handle.get_mut().report_proxy_auth_failure();
+            if let Err(err) = result {
                 let handler = handle.get_mut();
                 let err = Err(handler.transfer_error(err));
                 handler.reset();

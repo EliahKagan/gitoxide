@@ -69,6 +69,7 @@ jobs:
             job: (.job
               | .["exclude-paths"] = [".."]
               | .source.commit = $commit
+              | .experiments |= del(.["blocked-versions"])
               | del(.source.branch)),
             credentials: [{
               type: "git_source",
@@ -77,7 +78,7 @@ jobs:
               password: "$LOCAL_GITHUB_ACCESS_TOKEN"
             }]
           }' repro/.github/dependabot-repro/job.json > input.json
-          jq -c '.job | {source, "exclude-paths"}' input.json
+          jq -c '.job | {source, "exclude-paths", experiments}' input.json
       - name: Run the grouped update
         env:
           LOCAL_GITHUB_ACCESS_TOKEN: ${{ github.token }}

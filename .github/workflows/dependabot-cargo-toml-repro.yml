@@ -1,0 +1,102 @@
+# Diagnostic workflow, not meant for merging: reproduce the "No Cargo.toml!" failure of grouped
+# Dependabot cargo version updates with dependabot-core's own Ruby code at several commits.
+name: dependabot-cargo-toml-repro
+
+on:
+  push:
+    branches:
+      - claude/dependabot-cargo-toml-repro
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  repro:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: October updater image
+            core: 3b3dce321a032948b2ccd6cb4d8549c22e4508e4
+            revert-dirname: false
+            move-root-lints: false
+          - label: parent of dependabot-core#17239
+            core: 59f6f71b8801bd38cc32913b04d2a898d60c5370
+            revert-dirname: false
+            move-root-lints: false
+          - label: dependabot-core#17239
+            core: 7c764b89413e10095798dbb0811d5f459883f9e2
+            revert-dirname: false
+            move-root-lints: false
+          - label: 2026-12-15 updater image
+            core: 76b78273a102fa4fb7852cfd5165f0fe145a6723
+            revert-dirname: false
+            move-root-lints: false
+          - label: 2026-12-15 updater image, find_workspace_root dirname line reverted
+            core: 76b78273a102fa4fb7852cfd5165f0fe145a6723
+            revert-dirname: true
+            move-root-lints: false
+          - label: 2026-12-15 updater image, gitoxide root lints moved below package
+            core: 76b78273a102fa4fb7852cfd5165f0fe145a6723
+            revert-dirname: false
+            move-root-lints: true
+
+    name: ${{ matrix.label }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out this branch (harness and job definition)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: repro
+          persist-credentials: false
+      - name: Check out dependabot-core
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: dependabot/dependabot-core
+          ref: ${{ matrix.core }}
+          path: dependabot-core
+          persist-credentials: false
+      - name: Check out gitoxide at the commit the hosted jobs used
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: GitoxideLabs/gitoxide
+          ref: f00f26c252b1d2fd34e05c6b64cda9011e185e37
+          path: gitoxide
+          persist-credentials: false
+      - name: Revert the find_workspace_root dirname change from dependabot-core#17239
+        if: matrix.revert-dirname
+        run: |
+          f=dependabot-core/cargo/lib/dependabot/cargo/file_fetcher.rb
+          old='current_dir = Pathname.new(workspace_member.name).dirname.to_path'
+          new='current_dir = workspace_member.name.rpartition("/").first'
+          grep -F -- "$old" "$f"
+          sed -i "s|$old|$new|" "$f"
+          git -C dependabot-core diff
+      - name: Move gitoxide's root `lints.workspace = true` below `[package]`
+        if: matrix.move-root-lints
+        run: |
+          f=gitoxide/Cargo.toml
+          head -n1 "$f" | grep -Fx 'lints.workspace = true'
+          sed -i 1d "$f"
+          printf '\n[lints]\nworkspace = true\n' >> "$f"
+          git -C gitoxide diff
+      - name: Set up Ruby with dependabot-updater's gems
+        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
+        with:
+          ruby-version: '4.0.5'  # dependabot-core's .ruby-version at every commit tested.
+          working-directory: dependabot-core/updater
+          bundler-cache: true
+        env:
+          BUNDLE_WITHOUT: test
+      - name: Run the harness
+        working-directory: dependabot-core/updater
+        env:
+          BUNDLE_WITHOUT: test
+        run: >-
+          bundle exec ruby -I lib -I ../common/lib -I ../cargo/lib
+          "$GITHUB_WORKSPACE/repro/.github/dependabot-repro/harness.rb"
+          "$GITHUB_WORKSPACE/repro/.github/dependabot-repro/job.json"
+          "$GITHUB_WORKSPACE/gitoxide"

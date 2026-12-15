@@ -1,0 +1,149 @@
+{
+  "job": {
+    "command": "version",
+    "allowed-updates": [
+      {
+        "dependency-type": "all"
+      }
+    ],
+    "commit-message-options": {
+      "prefix": "",
+      "prefix-development": null,
+      "include-scope": null
+    },
+    "credentials-metadata": [
+      {
+        "type": "git_source",
+        "host": "github.com"
+      }
+    ],
+    "debug": null,
+    "dependencies": null,
+    "dependency-groups": [
+      {
+        "name": "cargo",
+        "rules": {
+          "patterns": [
+            "*"
+          ],
+          "exclude-patterns": [
+            "expectrl",
+            "imara-diff"
+          ]
+        }
+      }
+    ],
+    "dependency-group-to-refresh": null,
+    "existing-pull-requests": [
+      {
+        "pr-number": 2278,
+        "dependencies": [
+          {
+            "dependency-name": "expectrl",
+            "dependency-version": "0.8.0",
+            "directory": "/"
+          }
+        ]
+      },
+      {
+        "pr-number": 2279,
+        "dependencies": [
+          {
+            "dependency-name": "imara-diff",
+            "dependency-version": "0.2.0",
+            "directory": "/"
+          }
+        ]
+      },
+      {
+        "pr-number": 2478,
+        "dependencies": [
+          {
+            "dependency-name": "tar",
+            "dependency-version": "0.4.45",
+            "directory": "/"
+          }
+        ]
+      }
+    ],
+    "existing-group-pull-requests": [],
+    "experiments": {
+      "record-ecosystem-versions": true,
+      "record-update-job-unknown-error": true,
+      "github-actions-lockfile": true,
+      "async-retry": true,
+      "automatic-github-packages-auth": true,
+      "azure-registry-backup": true,
+      "blocked-versions": true,
+      "enable-npmrc-credential-generation": true,
+      "enable-yarn-berry-conflicting-dependencies": true,
+      "maven-wrapper-updater": true,
+      "prioritize-scm-source": true,
+      "proxy-egress-enforce": true,
+      "proxy-egress-observe": true,
+      "workflow-job-summary": true
+    },
+    "ignore-conditions": [
+      {
+        "dependency-name": "expectrl",
+        "version-requirement": null,
+        "update-types": [
+          "version-update:semver-major",
+          "version-update:semver-minor"
+        ],
+        "source": ".github/dependabot.yml",
+        "updated-at": "2026-01-04T11:29:07.000Z"
+      },
+      {
+        "dependency-name": "getrandom",
+        "version-requirement": null,
+        "update-types": [
+          "version-update:semver-major",
+          "version-update:semver-minor"
+        ],
+        "source": ".github/dependabot.yml",
+        "updated-at": "2026-01-04T11:29:08.000Z"
+      },
+      {
+        "dependency-name": "imara-diff",
+        "version-requirement": null,
+        "update-types": [
+          "version-update:semver-major",
+          "version-update:semver-minor"
+        ],
+        "source": ".github/dependabot.yml",
+        "updated-at": "2026-01-04T11:29:08.000Z"
+      }
+    ],
+    "lockfile-only": false,
+    "package-manager": "cargo",
+    "requirements-update-strategy": null,
+    "reject-external-code": false,
+    "security-advisories": [],
+    "security-updates-only": false,
+    "source": {
+      "provider": "github",
+      "repo": "GitoxideLabs/gitoxide",
+      "branch": null,
+      "directory": "/.",
+      "api-endpoint": "https://api.github.com/",
+      "hostname": "github.com"
+    },
+    "updating-a-pull-request": false,
+    "update-subdependencies": true,
+    "vendor-dependencies": false,
+    "enable-beta-ecosystems": false,
+    "repo-private": false,
+    "cooldown": {
+      "default-days": 7,
+      "semver-major-days": 0,
+      "semver-minor-days": 0,
+      "semver-patch-days": 0,
+      "include": [],
+      "exclude": []
+    },
+    "multi-ecosystem-update": false,
+    "exclude-paths": null,
+    "runner-type": "actions"
+  }
+}

@@ -1,0 +1,89 @@
+# Diagnostic workflow, not meant for merging: run whole grouped Dependabot cargo version updates for
+# gitoxide with GitHub's `dependabot` CLI and the updater image the hosted jobs used on 2026-12-15,
+# to measure how long a run takes and what each update costs. The CLI's own fake API records the
+# PRs that would be opened, so nothing on GitHub changes.
+name: dependabot-cargo-cli-run
+
+on:
+  push:
+    branches:
+      - claude/dependabot-cargo-toml-repro
+    paths:
+      - .github/workflows/dependabot-cargo-cli-run.yml
+      - .github/dependabot-repro/job.json
+
+permissions:
+  contents: read
+
+env:
+  CLI_VERSION: v1.99.0
+  UPDATER_IMAGE: ghcr.io/dependabot/dependabot-updater-cargo:76b78273a102fa4fb7852cfd5165f0fe145a6723
+
+jobs:
+  run:
+    strategy:
+      fail-fast: false
+      matrix:
+        gitoxide:
+          - label: main 2026-12-15 (small backlog)
+            commit: 99660380682000a893a75c6070faf42f3afe4b0b
+          - label: before #3339 (large backlog)
+            commit: 820cd82794ad127ddfda379f2f1646a0648270c4
+        replica: [1, 2]
+
+    name: ${{ matrix.gitoxide.label }}, runner ${{ matrix.replica }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+
+    steps:
+      - name: Show the runner's CPU
+        run: |
+          grep -m1 'model name' /proc/cpuinfo
+          nproc
+      - name: Check out this branch (job definition)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: repro
+          persist-credentials: false
+      - name: Install the Dependabot CLI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          asset="dependabot-$CLI_VERSION-linux-amd64.tar.gz"
+          gh release download "$CLI_VERSION" -R dependabot/cli -p "$asset" -p "$asset.md5"
+          test "$(md5sum < "$asset" | cut -d' ' -f1)" = "$(cut -d' ' -f1 < "$asset.md5")"
+          tar -xzf "$asset" dependabot
+          ./dependabot --version
+      - name: Prepare the input, with `exclude-paths` as dependabot.yml would set it
+        env:
+          COMMIT: ${{ matrix.gitoxide.commit }}
+        run: |
+          jq --arg commit "$COMMIT" '{
+            job: (.job
+              | .["exclude-paths"] = [".."]
+              | .source.commit = $commit
+              | del(.source.branch)),
+            credentials: [{
+              type: "git_source",
+              host: "github.com",
+              username: "x-access-token",
+              password: "$LOCAL_GITHUB_ACCESS_TOKEN"
+            }]
+          }' repro/.github/dependabot-repro/job.json > input.json
+          jq -c '.job | {source, "exclude-paths"}' input.json
+      - name: Run the grouped update
+        env:
+          LOCAL_GITHUB_ACCESS_TOKEN: ${{ github.token }}
+        run: |
+          start=$(date +%s)
+          status=0
+          ./dependabot update -f input.json --updater-image "$UPDATER_IMAGE" -o result.yml 2>&1 \
+            | tee update.log || status=$?
+          echo "elapsed seconds: $(( $(date +%s) - start )), exit status: $status"
+      - name: Summarize
+        run: |
+          echo "checks: $(grep -c 'Checking if .* needs updating' update.log || true)"
+          echo "updates: $(grep -c -E 'Updating .* from .* to ' update.log || true)"
+          grep -E 'No Cargo.toml|Skipping excluded|ERROR' update.log | head -20 || true
+          grep -A40 'Results:' update.log | head -60 || true
+          grep -E '^- type: create_pull_request|^    pr-title:|^      pr-title:' result.yml | head || true

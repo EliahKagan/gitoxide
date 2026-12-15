@@ -45,6 +45,21 @@ jobs:
             core: 76b78273a102fa4fb7852cfd5165f0fe145a6723
             revert-dirname: false
             move-root-lints: true
+          - label: 2026-12-15 updater image, exclude-paths ['..']
+            core: 76b78273a102fa4fb7852cfd5165f0fe145a6723
+            revert-dirname: false
+            move-root-lints: false
+            exclude-paths: '[".."]'
+          - label: 2026-12-15 updater image, exclude-paths ['../Cargo.toml']
+            core: 76b78273a102fa4fb7852cfd5165f0fe145a6723
+            revert-dirname: false
+            move-root-lints: false
+            exclude-paths: '["../Cargo.toml"]'
+          - label: parent of dependabot-core#17239, exclude-paths ['..']
+            core: 59f6f71b8801bd38cc32913b04d2a898d60c5370
+            revert-dirname: false
+            move-root-lints: false
+            exclude-paths: '[".."]'
 
     name: ${{ matrix.label }}
     runs-on: ubuntu-latest
@@ -87,6 +102,17 @@ jobs:
           sed -i 1d "$f"
           printf '\n[lints]\nworkspace = true\n' >> "$f"
           git -C gitoxide diff
+      - name: Prepare the job definition, with `exclude-paths` as dependabot.yml would set it
+        env:
+          EXCLUDE_PATHS: ${{ matrix.exclude-paths }}
+        run: |
+          src=repro/.github/dependabot-repro/job.json
+          if [ -n "$EXCLUDE_PATHS" ]; then
+            jq --argjson paths "$EXCLUDE_PATHS" '.job["exclude-paths"] = $paths' "$src" > job.json
+          else
+            cp "$src" job.json
+          fi
+          jq -c '.job["exclude-paths"]' job.json
       - name: Set up Ruby with dependabot-updater's gems
         uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
         with:
@@ -102,5 +128,5 @@ jobs:
         run: >-
           bundle exec ruby -I lib -I ../common/lib -I ../cargo/lib
           "$GITHUB_WORKSPACE/repro/.github/dependabot-repro/harness.rb"
-          "$GITHUB_WORKSPACE/repro/.github/dependabot-repro/job.json"
+          "$GITHUB_WORKSPACE/job.json"
           "$GITHUB_WORKSPACE/gitoxide"

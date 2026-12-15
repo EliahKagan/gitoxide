@@ -31,7 +31,8 @@ fetcher = Dependabot::Cargo::FileFetcher.new(
   source: job.source,
   credentials: [],
   repo_contents_path: job.repo_contents_path,
-  options: job.experiments
+  options: job.experiments,
+  update_config: job.update_config # As `FileFetcherCommand` passes it, carrying `exclude-paths`.
 )
 files = fetcher.files
 
@@ -55,7 +56,21 @@ def parse(files, job)
   ).parse
 end
 
-puts "\nsnapshot parse: #{parse(files, job).size} dependencies"
+require "digest"
+
+def digest(lines) = Digest::SHA256.hexdigest(lines.sort.join("\n"))[0, 16]
+
+def dependency_digest(dependencies)
+  digest(dependencies.map { |d| JSON.generate([d.name, d.version, d.requirements]) })
+end
+
+puts "exclude-paths: #{job.exclude_paths.inspect}"
+puts "file names digest:            #{digest(files.map(&:name))}"
+puts "file contents digest:         #{digest(files.map { |f| "#{f.name} #{Digest::SHA256.hexdigest(f.content.to_s)}" })}"
+
+snapshot = parse(files, job)
+puts "\nsnapshot parse: #{snapshot.size} dependencies"
+puts "snapshot dependencies digest: #{dependency_digest(snapshot)}"
 
 batch = Dependabot::Updater::DependencyGroupChangeBatch.new(initial_dependency_files: files)
 current = batch.current_dependency_files(job)
@@ -64,7 +79,9 @@ puts "batch current files: #{current.size}; includes a file named \"Cargo.toml\"
 puts "batch files at the root manifest's path: #{current.select { |f| f.path == root_path }.map(&:name).inspect}"
 
 begin
-  puts "reparse: #{parse(current, job).size} dependencies"
+  reparsed = parse(current, job)
+  puts "reparse: #{reparsed.size} dependencies"
+  puts "reparse dependencies digest:  #{dependency_digest(reparsed)}"
   puts "RESULT: reparse succeeded"
 rescue StandardError => e
   puts "reparse raised #{e.class}: #{e.message}"

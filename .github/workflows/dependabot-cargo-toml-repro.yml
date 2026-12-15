@@ -6,6 +6,10 @@ on:
   push:
     branches:
       - claude/dependabot-cargo-toml-repro
+    paths:
+      - .github/workflows/dependabot-cargo-toml-repro.yml
+      - .github/dependabot-repro/harness.rb
+      - .github/dependabot-repro/job.json
   workflow_dispatch:
 
 permissions:

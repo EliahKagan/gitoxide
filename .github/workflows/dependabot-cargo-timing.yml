@@ -1,0 +1,113 @@
+# Diagnostic workflow, not meant for merging: time the per-package reparse of a grouped Dependabot
+# cargo update at several dependabot-core commits, all on the same runner in each job.
+name: dependabot-cargo-timing
+
+on:
+  push:
+    branches:
+      - claude/dependabot-cargo-toml-repro
+    paths:
+      - .github/workflows/dependabot-cargo-timing.yml
+      - .github/dependabot-repro/timing.rb
+      - .github/dependabot-repro/job.json
+
+permissions:
+  contents: read
+
+env:
+  BUNDLE_WITHOUT: test
+  ITERATIONS: '10'
+
+jobs:
+  timing:
+    strategy:
+      fail-fast: false
+      matrix:
+        replica: [1, 2, 3]
+
+    name: timing (runner ${{ matrix.replica }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Show the runner's CPU
+        run: |
+          grep -m1 'model name' /proc/cpuinfo
+          nproc
+      - name: Check out this branch (timing script and job definition)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: repro
+          persist-credentials: false
+      - name: Check out gitoxide at the commit the hosted jobs used
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: GitoxideLabs/gitoxide
+          ref: f00f26c252b1d2fd34e05c6b64cda9011e185e37
+          path: gitoxide
+          persist-credentials: false
+      - name: Check out dependabot-core, October updater image
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: dependabot/dependabot-core
+          ref: 3b3dce321a032948b2ccd6cb4d8549c22e4508e4
+          path: core-1-october
+          persist-credentials: false
+      - name: Check out dependabot-core, just before the toml-rb 6 bump
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: dependabot/dependabot-core
+          ref: e6817a08b7478805613ef3548ab6776e2c4d594e
+          path: core-2-before-toml-rb-6
+          persist-credentials: false
+      - name: Check out dependabot-core, toml-rb 6 bump
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: dependabot/dependabot-core
+          ref: b8c19cb0435bee3b29cae22d5ca6dc0241ef0925
+          path: core-3-toml-rb-6
+          persist-credentials: false
+      - name: Check out dependabot-core, 2026-12-15 updater image
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: dependabot/dependabot-core
+          ref: 76b78273a102fa4fb7852cfd5165f0fe145a6723
+          path: core-4-december
+          persist-credentials: false
+      - name: Revert dependabot-core#17239's dirname line in the December code, so it can reparse
+        run: |
+          f=core-4-december/cargo/lib/dependabot/cargo/file_fetcher.rb
+          old='current_dir = Pathname.new(workspace_member.name).dirname.to_path'
+          new='current_dir = workspace_member.name.rpartition("/").first'
+          grep -F -- "$old" "$f"
+          sed -i "s|$old|$new|" "$f"
+          git -C core-4-december diff --stat
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
+        with:
+          ruby-version: '4.0.5'  # dependabot-core's .ruby-version at every commit tested.
+      - name: Install each commit's dependabot-updater gems
+        run: |
+          for core in core-*; do
+            echo "::group::$core"
+            (
+              cd "$core/updater"
+              bundle config set --local path vendor/bundle
+              bundle install --jobs 4 --quiet
+            )
+            echo '::endgroup::'
+          done
+      - name: Time each commit, twice, interleaved
+        run: |
+          for round in 1 2; do
+            for core in core-*; do
+              echo "=== round $round: $core"
+              (
+                cd "$core/updater"
+                bundle exec ruby -I lib -I ../common/lib -I ../cargo/lib \
+                  "$GITHUB_WORKSPACE/repro/.github/dependabot-repro/timing.rb" \
+                  "$GITHUB_WORKSPACE/repro/.github/dependabot-repro/job.json" \
+                  "$GITHUB_WORKSPACE/gitoxide" "$ITERATIONS"
+              )
+            done
+          done

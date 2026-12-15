@@ -1,7 +1,10 @@
 # Diagnostic workflow, not meant for merging: run whole grouped Dependabot cargo version updates for
-# gitoxide with GitHub's `dependabot` CLI and the updater image the hosted jobs used on 2026-12-15,
-# to measure how long a run takes and what each update costs. The CLI's own fake API records the
-# PRs that would be opened, so nothing on GitHub changes.
+# gitoxide with GitHub's `dependabot` CLI, to measure how long a run takes and what each update
+# costs. The CLI's own fake API records the PRs that would be opened, so nothing on GitHub changes.
+#
+# This uses the current `latest` cargo updater image, built from dependabot-core's `main`. The image
+# the hosted jobs used on 2026-12-15 was built from a PR merge ref, which the CLI's image
+# verification rejects.
 name: dependabot-cargo-cli-run
 
 on:
@@ -17,7 +20,7 @@ permissions:
 
 env:
   CLI_VERSION: v1.99.0
-  UPDATER_IMAGE: ghcr.io/dependabot/dependabot-updater-cargo:76b78273a102fa4fb7852cfd5165f0fe145a6723
+  UPDATER_IMAGE: ghcr.io/dependabot/dependabot-updater-cargo:latest
 
 jobs:
   run:
@@ -25,9 +28,9 @@ jobs:
       fail-fast: false
       matrix:
         gitoxide:
-          - label: main 2026-12-15 (small backlog)
+          - label: 'main 2026-12-15 (small backlog)'
             commit: 99660380682000a893a75c6070faf42f3afe4b0b
-          - label: before #3339 (large backlog)
+          - label: 'before #3339 (large backlog)'
             commit: 820cd82794ad127ddfda379f2f1646a0648270c4
         replica: [1, 2]
 
@@ -54,6 +57,10 @@ jobs:
           test "$(md5sum < "$asset" | cut -d' ' -f1)" = "$(cut -d' ' -f1 < "$asset.md5")"
           tar -xzf "$asset" dependabot
           ./dependabot --version
+      - name: Pull the updater image and show what it was built from
+        run: |
+          docker pull --quiet "$UPDATER_IMAGE"
+          docker image inspect "$UPDATER_IMAGE" --format '{{index .RepoDigests 0}} {{json .Config.Labels}}'
       - name: Prepare the input, with `exclude-paths` as dependabot.yml would set it
         env:
           COMMIT: ${{ matrix.gitoxide.commit }}
@@ -74,13 +81,17 @@ jobs:
       - name: Run the grouped update
         env:
           LOCAL_GITHUB_ACCESS_TOKEN: ${{ github.token }}
+        shell: bash
         run: |
+          set -o pipefail
           start=$(date +%s)
           status=0
           ./dependabot update -f input.json --updater-image "$UPDATER_IMAGE" -o result.yml 2>&1 \
             | tee update.log || status=$?
           echo "elapsed seconds: $(( $(date +%s) - start )), exit status: $status"
+          exit "$status"
       - name: Summarize
+        if: always()
         run: |
           echo "checks: $(grep -c 'Checking if .* needs updating' update.log || true)"
           echo "updates: $(grep -c -E 'Updating .* from .* to ' update.log || true)"

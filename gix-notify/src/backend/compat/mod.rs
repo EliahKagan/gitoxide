@@ -1,14 +1,15 @@
 use gix_error::{ErrorExt, Result, ResultExt, message};
-use notify::{EventKind as Kind, Watcher as _};
+use notify::EventKind as Kind;
 
 use crate::{Event, EventKind, Loss, PathKind, Watch, queue};
 
-pub(crate) struct Backend {
-    watcher: notify::RecommendedWatcher,
+/// Tests choose `W` to exercise each watcher that `RecommendedWatcher` may select.
+pub(crate) struct Backend<W = notify::RecommendedWatcher> {
+    watcher: W,
     watches: Vec<Watch>,
 }
 
-impl Backend {
+impl<W: notify::Watcher> Backend<W> {
     pub(crate) fn synchronize_at(
         &mut self,
         _: &std::path::Path,
@@ -19,8 +20,15 @@ impl Backend {
     }
 
     pub(crate) fn new(watches: &[Watch], sender: queue::Sender, _options: crate::Options) -> Result<Self> {
-        let watcher = notify::recommended_watcher(move |event| receive(&sender, event))
-            .or_raise(|| message("could not create filesystem notification backend"))?;
+        // kqueue publishes creates before installing descendant watches and cannot pair renames.
+        // `notify`'s inotify also publishes creates first, but pairs renames and reports the
+        // subdirectories it finds while installing the new watches.
+        let repair_topology = W::kind() == notify::WatcherKind::Kqueue;
+        let watcher = W::new(
+            move |event| receive(&sender, event, repair_topology),
+            notify::Config::default(),
+        )
+        .or_raise(|| message("could not create filesystem notification backend"))?;
         let mut out = Self {
             watcher,
             watches: Vec::new(),
@@ -78,20 +86,15 @@ impl Backend {
     }
 }
 
-fn receive(sender: &queue::Sender, event: notify::Result<notify::Event>) {
+fn receive(sender: &queue::Sender, event: notify::Result<notify::Event>, repair_topology: bool) {
     match event {
         Ok(event) => {
             // Loss flags are meaningful even on events whose paths or access kind we ignore.
-            // kqueue publishes creates before installing descendant watches and cannot pair renames.
-            let repair = cfg!(any(
-                target_os = "freebsd",
-                target_os = "openbsd",
-                target_os = "netbsd",
-                target_os = "dragonfly"
-            )) && matches!(
-                event.kind,
-                Kind::Create(_) | Kind::Remove(_) | Kind::Modify(notify::event::ModifyKind::Name(_))
-            );
+            let repair = repair_topology
+                && matches!(
+                    event.kind,
+                    Kind::Create(_) | Kind::Remove(_) | Kind::Modify(notify::event::ModifyKind::Name(_))
+                );
             let loss = (event.need_rescan() || repair).then_some(Loss::Rescan);
             let error = repair.then(|| {
                 gix_error::conflict("filesystem notification topology changed; re-register compatibility watches")

@@ -1,12 +1,6 @@
 use super::*;
 use notify::event::{AccessKind, AccessMode, ModifyKind, RenameMode};
 
-#[cfg(any(
-    target_os = "freebsd",
-    target_os = "openbsd",
-    target_os = "netbsd",
-    target_os = "dragonfly"
-))]
 #[test]
 fn kqueue_topology_changes_require_registration_before_a_new_baseline() {
     use gix_parallel::{Mutable, OwnShared, lock};
@@ -18,7 +12,22 @@ fn kqueue_topology_changes_require_registration_before_a_new_baseline() {
     ] {
         let state = OwnShared::new(Mutable::new(queue::State::new(crate::Options::default())));
         let sender = queue::Sender::new(state.clone(), 0);
-        receive(&sender, Ok(notify::Event::new(kind).add_path("/watched/file".into())));
+        receive(
+            &sender,
+            Ok(notify::Event::new(kind).add_path("/watched/file".into())),
+            false,
+        );
+        let batch = lock(&state).drain(crate::Budget::default());
+        assert!(
+            batch.loss.is_none() && batch.error.is_none(),
+            "watchers that maintain their own topology report {kind:?} incrementally"
+        );
+
+        receive(
+            &sender,
+            Ok(notify::Event::new(kind).add_path("/watched/file".into())),
+            true,
+        );
         let batch = lock(&state).drain(crate::Budget::default());
         assert_eq!(
             batch.loss,
@@ -62,6 +71,7 @@ fn rescan_precedes_access_filtering_and_missing_paths_invalidate() {
     receive(
         &sender,
         Ok(notify::Event::new(Kind::Access(AccessKind::Read)).set_flag(notify::event::Flag::Rescan)),
+        false,
     );
     let batch = lock(&state).drain(crate::Budget::default());
     assert_eq!(
@@ -74,7 +84,7 @@ fn rescan_precedes_access_filtering_and_missing_paths_invalidate() {
         batch.error.is_none(),
         "rescan alone is not a classified backend failure"
     );
-    receive(&sender, Ok(notify::Event::new(Kind::Any)));
+    receive(&sender, Ok(notify::Event::new(Kind::Any)), false);
     assert_eq!(
         lock(&state).drain(crate::Budget::default()).loss,
         Some(Loss::Rescan),
@@ -96,7 +106,7 @@ fn backend_failure_classifies_lost_coverage_without_reinterpreting_the_cause() -
         notify::Error::generic("opaque backend failure"),
         notify::Error::io(native),
     ] {
-        receive(&sender, Err(cause.add_path(path.clone())));
+        receive(&sender, Err(cause.add_path(path.clone())), false);
         let batch = lock(&state).drain(crate::Budget::default());
         assert_eq!(
             batch.loss,
@@ -158,4 +168,52 @@ fn rename_retains_both_endpoints_without_requiring_them_to_exist() {
         }),
         "both sides need invalidation, and no stat call can reliably determine the old kind"
     );
+}
+
+/// `RecommendedWatcher` may select another watcher on these systems, such as FreeBSD's inotify.
+#[cfg(any(
+    target_os = "freebsd",
+    target_os = "openbsd",
+    target_os = "netbsd",
+    target_os = "dragonfly"
+))]
+#[test]
+fn kqueue_reports_changes_beneath_a_recursive_root() -> gix_error::TestResult {
+    use gix_parallel::{Mutable, OwnShared, lock};
+    use std::time::{Duration, Instant};
+
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().canonicalize()?;
+    let changed = root.join("sub").join("changed");
+    std::fs::create_dir(root.join("sub"))?;
+    std::fs::write(&changed, "initial")?;
+
+    let state = OwnShared::new(Mutable::new(queue::State::new(crate::Options::default())));
+    let _backend = Backend::<notify::KqueueWatcher>::new(
+        &[Watch {
+            path: root,
+            recursive: true,
+        }],
+        queue::Sender::new(state.clone(), 0),
+        crate::Options::default(),
+    )?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    for attempt in 0u32.. {
+        std::fs::write(&changed, attempt.to_string())?;
+        std::thread::sleep(Duration::from_millis(25));
+        let batch = lock(&state).drain(crate::Budget::default());
+        assert!(
+            batch.error.is_none(),
+            "modifying a file is not a topology change: {:?}",
+            batch.error
+        );
+        if batch.events.iter().any(|event| event.paths.contains(&changed)) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "kqueue did not report a changing file in a subdirectory within five seconds"
+        );
+    }
+    Ok(())
 }

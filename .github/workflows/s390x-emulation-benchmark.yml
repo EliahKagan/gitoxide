@@ -1,0 +1,142 @@
+name: s390x-emulation-benchmark
+
+# Measure how much slower gitoxide runs as s390x under QEMU user-mode emulation
+# than natively, on both x64 and arm64 GitHub-hosted runners. Binaries are
+# cross-compiled natively, so only gitoxide's own code runs emulated; fixture
+# scripts and the `git` they call run natively on the host.
+
+on:
+  push:
+    branches:
+      - claude/s390x-emulation-benchmark
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_DEV_STRIP: debuginfo
+
+jobs:
+  bench:
+    name: ${{ matrix.host }} ${{ matrix.mode }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, host: x64, mode: native }
+          - { runner: ubuntu-24.04, host: x64, mode: s390x-qemu }
+          - { runner: ubuntu-24.04-arm, host: arm64, mode: native }
+          - { runner: ubuntu-24.04-arm, host: arm64, mode: s390x-qemu }
+    env:
+      HOST: ${{ matrix.host }}
+      MODE: ${{ matrix.mode }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+        with:
+          tool: cargo-nextest
+
+      - name: Set up s390x cross-compilation and QEMU
+        if: matrix.mode == 's390x-qemu'
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            qemu-user-static gcc-s390x-linux-gnu libc6-dev-s390x-cross
+          rustup target add s390x-unknown-linux-gnu
+          {
+            echo 'TARGET_TRIPLE=s390x-unknown-linux-gnu'
+            echo 'CARGO_TARGET_S390X_UNKNOWN_LINUX_GNU_LINKER=s390x-linux-gnu-gcc'
+            echo 'CARGO_TARGET_S390X_UNKNOWN_LINUX_GNU_RUNNER=qemu-s390x-static -L /usr/s390x-linux-gnu'
+            echo 'CC_s390x_unknown_linux_gnu=s390x-linux-gnu-gcc'
+            echo 'QEMU_LD_PREFIX=/usr/s390x-linux-gnu'
+          } >> "$GITHUB_ENV"
+
+      - name: Describe the host
+        run: |
+          set -euo pipefail
+          lscpu
+          nproc
+          free -m
+          rustc -vV
+          git --version
+          if command -v qemu-s390x-static; then qemu-s390x-static --version; fi
+
+      - name: Run benchmarks
+        run: |
+          set -uo pipefail
+          target_flag=()
+          bin_dir=target/release
+          if [[ -n "${TARGET_TRIPLE-}" ]]; then
+            target_flag=(--target "$TARGET_TRIPLE")
+            bin_dir="target/$TARGET_TRIPLE/release"
+          fi
+          crates=(-p gix-hash -p gix-object -p gix-pack -p gix-odb -p gix-ref -p gix-config -p gix-diff)
+
+          results=results.tsv
+          printf 'host\tmode\tbenchmark\tseconds\texit\n' > "$results"
+          measure() {
+            local name=$1
+            shift
+            local start end status
+            start=$(date +%s.%N)
+            "$@"
+            status=$?
+            end=$(date +%s.%N)
+            local seconds
+            seconds=$(awk -v s="$start" -v e="$end" 'BEGIN { print e - s }')
+            printf '%s\t%s\t%s\t%.1f\t%d\n' "$HOST" "$MODE" "$name" "$seconds" "$status" | tee -a "$results"
+            echo "RESULT $HOST $MODE $name ${seconds}s exit=$status"
+          }
+
+          # Build (always native compilation; cross-compiled for s390x).
+          measure build-gix-release cargo build --release --locked --bin gix \
+            --no-default-features --features hashes,fast,pretty-cli,prodash-render-line "${target_flag[@]}"
+          measure build-tests cargo nextest run --no-run --locked "${crates[@]}" "${target_flag[@]}"
+
+          # One deterministic pack of this repository's full history, made by the host's `git`.
+          git repack -adf --threads=1 -q
+          pack_idx=$(ls .git/objects/pack/pack-*.idx)
+          ls -l .git/objects/pack/
+          git count-objects -v
+
+          gix=("$bin_dir/gix")
+          if [[ -n "${TARGET_TRIPLE-}" ]]; then
+            file "$bin_dir/gix"
+          fi
+          for rep in 1 2; do
+            measure "pack-verify-decode-1-thread-rep$rep" "${gix[@]}" --threads 1 free pack verify --decode "$pack_idx"
+          done
+          measure pack-verify-decode-all-threads "${gix[@]}" free pack verify --decode "$pack_idx"
+
+          # Test runs: the first includes fixture setup (native), the second reuses fixtures.
+          measure tests-cold cargo nextest run --locked --no-fail-fast "${crates[@]}" "${target_flag[@]}"
+          measure tests-warm cargo nextest run --locked --no-fail-fast "${crates[@]}" "${target_flag[@]}"
+
+          {
+            echo "### $HOST $MODE"
+            echo
+            echo '| benchmark | seconds | exit |'
+            echo '|---|---|---|'
+            tail -n +2 "$results" | awk -F'\t' '{ printf "| %s | %s | %s |\n", $3, $4, $5 }'
+          } >> "$GITHUB_STEP_SUMMARY"
+          cp "$results" "results-$HOST-$MODE.tsv"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: results-${{ matrix.host }}-${{ matrix.mode }}
+          path: results-*.tsv
+          if-no-files-found: ignore

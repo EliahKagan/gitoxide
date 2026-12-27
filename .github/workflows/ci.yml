@@ -240,14 +240,15 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  # An unexpected failure fails this workflow, but `tests-pass` doesn't need this job. The checks use
+  # each consumer's current default branch, so changes outside this repository can break them.
   downstream:
-    name: Consumer / ${{ matrix.name }}
+    name: Consumer / ${{ matrix.name }}${{ matrix.expected-failure && ' (expected to fail)' || '' }}
     needs: plan
     if: needs.plan.outputs.downstream != ''
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.downstream) }}
-    continue-on-error: true
     runs-on: ubuntu-latest
     steps:
       - name: Check out the gix version under test

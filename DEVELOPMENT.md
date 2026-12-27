@@ -688,8 +688,13 @@ The `internal-tools` runner replaces direct Gitoxide library dependencies in the
 consumer workspace with paths into the checkout under test, preserving requested features and
 default-feature settings. This also keeps explicitly used plumbing crates on the same source
 tree. It verifies that the selected build actually compiles local `gix`, so Cargo cannot silently
-check a published version or skip a disabled optional dependency. Consumer API errors, removed
-features, and other failures remain visible as advisory warnings while `gix` is pre-1.0.
+check a published version or skip a disabled optional dependency.
+
+Consumers known to be incompatible have `expected-failure = true` in their declaration. Their job
+names say so, and they pass with a warning. Any other failure fails its job and the `ci` run, but
+does not block merging, because it can come from a change in the consumer. When a change here breaks a
+consumer deliberately, add `expected-failure = true` in the same PR. When such a consumer passes, its
+job warns about that. Remove the setting then, so that CI reports when it breaks again.
 The jobs print the upstream revision and use separate Rust caches for each consumer.
 
 The original [main CI run on 2026-10-31](https://github.com/GitoxideLabs/gitoxide/actions/runs/41186371733)

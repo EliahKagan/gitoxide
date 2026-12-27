@@ -17,6 +17,7 @@ struct Consumer<'a> {
     package: &'a str,
     features: Vec<&'a str>,
     default_features: bool,
+    expected_failure: bool,
 }
 
 fn consumers(metadata: &Value) -> Result<Vec<Consumer<'_>>> {
@@ -40,7 +41,16 @@ fn consumers(metadata: &Value) -> Result<Vec<Consumer<'_>>> {
                 .as_object()
                 .ok_or_raise(|| message("Downstream declarations must be objects"))?;
             for key in fields.keys() {
-                if !["name", "repository", "package", "features", "default-features"].contains(&key.as_str()) {
+                if ![
+                    "name",
+                    "repository",
+                    "package",
+                    "features",
+                    "default-features",
+                    "expected-failure",
+                ]
+                .contains(&key.as_str())
+                {
                     bail!("Unknown downstream field: {key}");
                 }
             }
@@ -87,18 +97,19 @@ fn consumers(metadata: &Value) -> Result<Vec<Consumer<'_>>> {
                     })
                     .collect::<Result<_>>()?,
             };
-            let default_features = match entry.get("default-features") {
-                None => true,
+            let flag = |key, default| match entry.get(key) {
+                None => Ok(default),
                 Some(value) => value
                     .as_bool()
-                    .ok_or_raise(|| message("Downstream default-features must be a boolean"))?,
+                    .ok_or_raise(|| message!("Downstream {key} must be a boolean")),
             };
             Ok(Consumer {
                 name,
                 repository,
                 package,
                 features,
-                default_features,
+                default_features: flag("default-features", true)?,
+                expected_failure: flag("expected-failure", false)?,
             })
         })
         .collect()
@@ -112,7 +123,11 @@ pub fn matrix(metadata: &Value, selection: &Value) -> Result<Value> {
             .is_some_and(|packages| packages.iter().any(|name| name == "gix"));
     Ok(
         json!({"include": consumers.into_iter().filter(|_| selected).map(|consumer| {
-        json!({"name": consumer.name, "repository": consumer.repository})
+        json!({
+            "name": consumer.name,
+            "repository": consumer.repository,
+            "expected-failure": consumer.expected_failure,
+        })
     }).collect::<Vec<_>>()}),
     )
 }
@@ -187,7 +202,26 @@ pub fn execute(root: &Path, name: &str, checkout: &Path) -> Result<()> {
         "--message-format=json-render-diagnostics",
     ]);
     feature_args(&mut command, consumer);
-    check(&mut command, &local_gix)
+    compare_with_expectation(consumer, check(&mut command, &local_gix))
+}
+
+/// Succeed if `result`, the outcome of checking `consumer`, is an expected failure. Also succeed if
+/// it is an unexpected success, since the consumer usually caused it, not the change under test.
+fn compare_with_expectation(consumer: &Consumer<'_>, result: Result<()>) -> Result<()> {
+    if !consumer.expected_failure {
+        return result;
+    }
+    let name = consumer.name;
+    match result {
+        Ok(()) => eprintln!(
+            "::warning title={name} passes unexpectedly::Remove `expected-failure` from `{name}` in `gix/Cargo.toml`, so CI reports when it breaks again."
+        ),
+        Err(error) => {
+            eprintln!("{error:?}");
+            eprintln!("::warning title={name} fails as expected::See the errors above.");
+        }
+    }
+    Ok(())
 }
 
 fn libraries(metadata: &Value) -> Result<BTreeMap<String, PathBuf>> {
@@ -344,8 +378,15 @@ mod tests {
         let metadata = |entries| json!({"packages": [{"name": "gix", "metadata": {"qa": {"downstream": entries}}}]});
         assert_eq!(
             matrix(&metadata(json!([entry])), &json!({"mode":"exhaustive"}))?,
-            json!({"include":[{"name":"consumer", "repository":"owner/repository"}]}),
-            "the external matrix exposes only checkout and lookup information"
+            json!({"include":[{"name":"consumer", "repository":"owner/repository", "expected-failure":false}]}),
+            "the external matrix exposes only checkout, lookup, and expectation information"
+        );
+        let mut failing = entry.clone();
+        failing["expected-failure"] = true.into();
+        assert_eq!(
+            matrix(&metadata(json!([failing])), &json!({"mode":"exhaustive"}))?["include"][0]["expected-failure"],
+            true,
+            "the job name can show that a consumer is expected to fail"
         );
         assert_eq!(
             matrix(&metadata(json!([entry])), &json!({"mode":"fast", "packages":["gix"]}))?,
@@ -363,6 +404,7 @@ mod tests {
             json!([{"name":"consumer", "repository":"../repo", "package":"application"}]),
             json!([{"name":"consumer", "repository":"owner/repo", "package":"application", "features":[false]}]),
             json!([{"name":"consumer", "repository":"owner/repo", "package":"application", "default-features":"false"}]),
+            json!([{"name":"consumer", "repository":"owner/repo", "package":"application", "expected-failure":"true"}]),
         ] {
             assert!(
                 matrix(&metadata(invalid), &json!({"mode":"fast", "packages":[]})).is_err(),
@@ -370,6 +412,35 @@ mod tests {
             );
         }
         Ok(())
+    }
+
+    #[test]
+    fn only_unexpected_failures_fail() {
+        for (expected_failure, passes, succeeds) in [
+            (false, true, true),
+            (false, false, false),
+            (true, true, true),
+            (true, false, true),
+        ] {
+            let consumer = Consumer {
+                name: "test",
+                repository: "owner/repo",
+                package: "application",
+                features: Vec::new(),
+                default_features: true,
+                expected_failure,
+            };
+            let result = if passes {
+                Ok(())
+            } else {
+                Err(message("incompatible").into())
+            };
+            assert_eq!(
+                compare_with_expectation(&consumer, result).is_ok(),
+                succeeds,
+                "expected failure: {expected_failure}, passes: {passes}"
+            );
+        }
     }
 
     #[test]
@@ -552,6 +623,7 @@ application = { path = "../application", features = ["exercise"] }
             package: "application",
             features: vec!["exercise"],
             default_features: false,
+            expected_failure: false,
         };
         let check_command = |consumer: &Consumer<'_>| {
             let mut command = command(&checkout);

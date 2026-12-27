@@ -107,7 +107,7 @@ fn main() -> Result<()> {
         let result = downstream::execute(&current_dir, name, checkout);
         if result.is_err() {
             eprintln!(
-                "::warning::The downstream compatibility check failed; see the errors below. This check is advisory while gix is pre-1.0."
+                "::error title={name} fails unexpectedly::See the errors above and below. If the change under test breaks `{name}` deliberately, or `{name}` itself changed, add `expected-failure = true` to it in `gix/Cargo.toml`. This does not block merging."
             );
         }
         return result;

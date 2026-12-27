@@ -627,7 +627,8 @@ ignored = [
 github-release = true
 
 [package.metadata.qa]
-# Major external consumers with advisory compatibility checks.
+# Major external consumers with nonblocking compatibility checks. A failure is reported as a real one
+# unless the consumer has `expected-failure = true`. Remove that once the consumer passes again.
 # CI checks each repository's default branch; see DEVELOPMENT.md for the selection.
 downstream = [
     { name = "built", repository = "lukaslueg/built", package = "built", features = [
@@ -636,20 +637,20 @@ downstream = [
     { name = "rustsec", repository = "rustsec/rustsec", package = "rustsec", features = [
         "gix-reqwest",
         "osv-export",
-    ], default-features = false },
+    ], default-features = false, expected-failure = true },
     { name = "crates-index", repository = "frewsxcv/rust-crates-index", package = "crates-index", features = [
         "git",
-    ], default-features = false },
-    { name = "cargo", repository = "rust-lang/cargo", package = "cargo" },
+    ], default-features = false, expected-failure = true },
+    { name = "cargo", repository = "rust-lang/cargo", package = "cargo", expected-failure = true },
     { name = "cargo-generate", repository = "cargo-generate/cargo-generate", package = "cargo-generate", features = [
         "git",
-    ], default-features = false },
-    { name = "jj", repository = "jj-vcs/jj", package = "jj-cli" },
-    { name = "jj-testutils", repository = "jj-vcs/jj", package = "testutils" },
-    { name = "gitbutler", repository = "gitbutlerapp/gitbutler", package = "but" },
-    { name = "gitbutler-gpui", repository = "gitbutlerapp/gitbutler", package = "but-gpui" },
-    { name = "starship", repository = "starship/starship", package = "starship" },
-    { name = "vergen-gix", repository = "rustyhorde/vergen", package = "vergen-gix" },
+    ], default-features = false, expected-failure = true },
+    { name = "jj", repository = "jj-vcs/jj", package = "jj-cli", expected-failure = true },
+    { name = "jj-testutils", repository = "jj-vcs/jj", package = "testutils", expected-failure = true },
+    { name = "gitbutler", repository = "gitbutlerapp/gitbutler", package = "but", expected-failure = true },
+    { name = "gitbutler-gpui", repository = "gitbutlerapp/gitbutler", package = "but-gpui", expected-failure = true },
+    { name = "starship", repository = "starship/starship", package = "starship", expected-failure = true },
+    { name = "vergen-gix", repository = "rustyhorde/vergen", package = "vergen-gix", expected-failure = true },
     { name = "onefetch", repository = "o2sh/onefetch", package = "onefetch" },
 ]
 msrv = { checks = [

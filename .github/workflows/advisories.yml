@@ -1,7 +1,9 @@
 name: advisories
 
-# A weekly backstop, so new advisories are reported on `main` even when no other CI runs.
+# `ci.yml` calls this. The weekly run is a backstop, so new advisories are reported on `main` even
+# when no other CI runs.
 on:
+  workflow_call:
   schedule:
     - cron: '0 6 * * 1'
   workflow_dispatch:

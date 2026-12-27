@@ -196,9 +196,9 @@ fn validate_workflow(document: &Value, ci: bool) -> Result<()> {
     }
     if ci {
         if jobs.keys().map(String::as_str).collect::<BTreeSet<_>>()
-            != BTreeSet::from(["plan", "run", "downstream", "tests-pass"])
+            != BTreeSet::from(["plan", "run", "downstream", "advisories", "tests-pass"])
         {
-            bail!("CI checks must use the planned QA and downstream jobs");
+            bail!("CI checks must use the planned QA and downstream jobs, and the advisories job");
         }
         if dependencies(&jobs["downstream"])? != ["plan"] || jobs["downstream"]["continue-on-error"] != true {
             bail!("Downstream checks must be planned and nonblocking");
@@ -982,6 +982,8 @@ jobs:
   downstream:
     needs: plan
     continue-on-error: true
+  advisories:
+    uses: $/.github/workflows/advisories.yml
   tests-pass:
     needs: [plan, run]
     if: always()
@@ -1009,6 +1011,11 @@ jobs:
         assert!(
             validate_workflow(&workflow, true).is_err(),
             "the planner must remain blocking"
+        );
+        workflow["jobs"]["tests-pass"]["needs"] = json!(["plan", "run", "advisories"]);
+        assert!(
+            validate_workflow(&workflow, true).is_err(),
+            "advisories cannot become blocking"
         );
         workflow["jobs"]["run"]["needs"] = "missing".into();
         assert!(

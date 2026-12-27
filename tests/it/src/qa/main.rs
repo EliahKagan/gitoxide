@@ -51,9 +51,6 @@ enum Action {
         /// Schedule only blocking QA tasks in CI.
         #[arg(long, requires = "all_platforms")]
         blocking_only: bool,
-        /// Plan CI for the main branch: only blocking QA tasks and dependency advisories.
-        #[arg(long, requires = "all_platforms", conflicts_with = "blocking_only")]
-        main_branch: bool,
         #[arg(long)]
         github_output: Option<PathBuf>,
     },
@@ -154,16 +151,15 @@ fn main() -> Result<()> {
             platform,
             all_platforms,
             blocking_only,
-            main_branch,
             github_output,
         } => {
             let mut selected = plan::plan(&root, &metadata, &selection.mode, &selection.base)?;
             scope::prune(&root, &metadata, &mut selected)?;
             let platform = platform.unwrap_or_else(catalog::host);
-            let scheduled = match (blocking_only, main_branch) {
-                (true, _) => catalog::Scheduled::Blocking,
-                (_, true) => catalog::Scheduled::MainBranch,
-                _ => catalog::Scheduled::All,
+            let scheduled = if blocking_only {
+                catalog::Scheduled::Blocking
+            } else {
+                catalog::Scheduled::All
             };
             let mut plan = catalog::plan(&metadata, &selected, &platform, all_platforms, scheduled)?;
             let consumers = if all_platforms && scheduled == catalog::Scheduled::All {

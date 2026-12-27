@@ -56,7 +56,7 @@ jobs:
         run: |
           args=()
           if [[ "$GITHUB_REF" == refs/heads/main ]]; then
-            args+=(--main-branch)
+            args+=(--blocking-only)
           fi
           cargo run --profile qa --locked -p internal-tools --no-default-features --bin qa -- plan --all-platforms "${args[@]}" --mode "$QA_MODE" --base "$QA_BASE" --github-output "$GITHUB_OUTPUT"
 
@@ -165,7 +165,7 @@ jobs:
           COVERAGE_ARTIFACT: qa-coverage-${{ matrix.id }}
         run: |
           coverage_run=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --branch main \
-            --commit "$COVERAGE_BASE" --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+            --commit "$COVERAGE_BASE" --status completed --limit 1 --json databaseId --jq '.[0].databaseId // empty')
           test -n "$coverage_run"
           gh run download "$coverage_run" --repo "$GITHUB_REPOSITORY" --name "$COVERAGE_ARTIFACT" \
             --dir target/qa-coverage/indexes
@@ -289,6 +289,11 @@ jobs:
         env:
           QA_DOWNSTREAM_NAME: ${{ matrix.name }}
         run: cargo run --profile qa --locked -p internal-tools --no-default-features --bin qa -- downstream "$QA_DOWNSTREAM_NAME" --checkout ../consumer
+
+  # A failure fails this workflow, but `tests-pass` doesn't need this job. Otherwise, a new advisory
+  # for a dependency already locked on `main` would block unrelated PRs.
+  advisories:
+    uses: $/.github/workflows/advisories.yml
 
   tests-pass:
     name: Tests pass

@@ -346,7 +346,7 @@ tests being measured; reuse is what can make later runs faster.
 
 CI enables collection and reuse by default for native, isolated and feature tests. Main jobs attempt
 to install LLVM tools, collect complete configuration indexes and publish 14-day Actions artifacts.
-PR jobs attempt to download the matching job's artifact from a successful run at their base commit
+PR jobs attempt to download the matching job's artifact from a completed run at their base commit
 and use `prune`; a missing index retains ordinary execution without collecting an unused PR index.
 Unavailable tools, artifact services, GitHub CLI or baseline runs retain ordinary QA. Set the repository
 variable `QA_COVERAGE` to `shadow` to report PR selections while running all tests, or `off` to disable
@@ -369,12 +369,13 @@ PR, but skips its other jobs unless the PR changes `gix-reqwest`, the root manif
 configuration, or the workflow itself.
 PRs that only change the GitHub settings listed above still run QA policy and housekeeping. CodeQL
 skips those PRs. Within `.github/`, CIFuzz watches its own workflow file.
-Runs on `main` select only blocking QA jobs and the dependency advisory check. The advisory
-check runs there because its failures usually come from advisories against dependencies
-already locked on `main`, not from the change under test. Dependency advisories, package-size
-and WASM checks remain informational in local QA and the CI runs that select them. As a
-backstop for weeks without other CI runs, the `advisories` workflow also runs the advisory
-check on `main` every Monday, and its failure fails that run.
+Runs on `main` select only blocking QA jobs. Package-size and WASM checks remain informational in
+local QA and the CI runs that select them.
+
+Every CI run also checks dependency advisories, in a separate job. Its failure fails the run but not
+`Tests pass`, so it doesn't block PRs: usually it comes from an advisory against a dependency already
+locked on `main`, not from the change under test. Local QA reports it without failing. As a backstop
+for weeks without other CI runs, the `advisories` workflow also runs the check on `main` every Monday.
 
 ### What runs where
 

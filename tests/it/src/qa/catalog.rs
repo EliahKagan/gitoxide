@@ -483,6 +483,8 @@ fn assigned(task: &Task, platform: &str, exhaustive: bool) -> bool {
     match task.id {
         // The gate runs this task before it publishes a matrix.
         "self-test" => false,
+        // CI runs this in a separate job, so that its failure fails the workflow run but not `Tests pass`.
+        "advisories" => false,
         "platform-tests" => platform == "freebsd-x86_64",
         // Each case was already matched to this platform when building the task.
         "platform-feature-tests" => true,
@@ -546,9 +548,6 @@ pub enum Scheduled {
     All,
     /// Tasks whose failure blocks a pull request.
     Blocking,
-    /// Blocking tasks and dependency advisories, for runs on `main`. Advisory failures usually
-    /// come from dependencies already locked on `main`, not from the change under test.
-    MainBranch,
 }
 
 pub fn plan(
@@ -570,12 +569,11 @@ pub fn plan(
         for task in tasks.into_iter().filter(|task| match scheduled {
             Scheduled::All => true,
             Scheduled::Blocking => task.blocking,
-            Scheduled::MainBranch => task.blocking || task.id == "advisories",
         }) {
             if !all_platforms || assigned(&task, platform, selection["mode"] == "exhaustive") {
                 described.push(json!({"platform": platform, "task": task.json(metadata)?}));
                 grouped.entry(task.group).or_default().push(task);
-            } else if task.id == "self-test" && *platform == "linux-x86_64" {
+            } else if matches!(task.id, "self-test" | "advisories") && *platform == "linux-x86_64" {
                 described.push(json!({"platform": platform, "task": task.json(metadata)?}));
             }
         }
@@ -1151,35 +1149,6 @@ mod tests {
         let required: Vec<_> = full_jobs.iter().filter(|job| job["blocking"] == true).collect();
         assert!(required.len() < full_jobs.len(), "the full plan includes advisory jobs");
         assert_eq!(blocking["jobs"], json!(required), "every blocking job is kept");
-        Ok(())
-    }
-
-    #[test]
-    fn main_branch_plan_keeps_required_jobs_and_advisories() -> gix_error::TestResult {
-        let mut metadata = metadata();
-        metadata["packages"][0]["metadata"]["qa"]["wasm"] = json!({"targets": ["wasm32-wasip1"]});
-        let selection = json!({"mode":"exhaustive", "packages":[]});
-        let full = plan(&metadata, &selection, "linux-x86_64", true, Scheduled::All)?;
-        let main_branch = plan(&metadata, &selection, "linux-x86_64", true, Scheduled::MainBranch)?;
-        let full_jobs = full["jobs"].as_array().expect("plan jobs");
-        let advisories = |job: &&Value| job["tasks"] == json!(["advisories"]);
-        assert!(
-            full_jobs.iter().any(|job| advisories(&job) && job["blocking"] == false),
-            "the full plan includes the nonblocking advisories job"
-        );
-        let kept: Vec<_> = full_jobs
-            .iter()
-            .filter(|job| job["blocking"] == true || advisories(job))
-            .collect();
-        assert!(
-            kept.len() < full_jobs.len(),
-            "the full plan includes other nonblocking jobs"
-        );
-        assert_eq!(
-            main_branch["jobs"],
-            json!(kept),
-            "every blocking job and the advisories job are kept"
-        );
         Ok(())
     }
 

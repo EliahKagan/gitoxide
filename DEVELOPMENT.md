@@ -688,13 +688,14 @@ The `internal-tools` runner replaces direct Gitoxide library dependencies in the
 consumer workspace with paths into the checkout under test, preserving requested features and
 default-feature settings. This also keeps explicitly used plumbing crates on the same source
 tree. It verifies that the selected build actually compiles local `gix`, so Cargo cannot silently
-check a published version or skip a disabled optional dependency. Consumer API errors, removed
-features, and other failures remain visible in the consumer job logs.
-After the matrix completes, the **Consumer compatibility** check reports success when every
-selected consumer passed, or neutral with links to any affected jobs. On same-repository PRs,
-the check and Actions summary link back to the PR. If a consumer fails, CI opens one file-level
-review thread. Later consumer runs update the thread and preserve its resolution. Resolve the thread
-before merging. Fork and Dependabot PRs report through the consumer job logs with read-only tokens.
+check a published version or skip a disabled optional dependency.
+
+Consumers known to be incompatible have `expected-failure = true` in their declaration. Their job
+names say so, and they pass with a notice. Any other failure fails its job and the `ci` run, but
+does not block merging, because it can come from a change in the consumer. When a change here breaks a
+consumer deliberately, add `expected-failure = true` in the same PR. When such a consumer passes, its
+job warns about that. Remove the setting once it passes reliably, so that CI reports when it breaks
+again.
 The jobs print the upstream revision. Because they run code from the consumers' repositories, they
 have no access to GitHub Actions caches.
 

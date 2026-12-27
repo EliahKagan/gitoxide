@@ -200,8 +200,8 @@ fn validate_workflow(document: &Value, ci: bool) -> Result<()> {
         {
             bail!("CI checks must use the planned QA and downstream jobs");
         }
-        if dependencies(&jobs["downstream"])? != ["plan"] || jobs["downstream"]["continue-on-error"] != true {
-            bail!("Downstream checks must be planned and nonblocking");
+        if dependencies(&jobs["downstream"])? != ["plan"] || !jobs["downstream"]["continue-on-error"].is_null() {
+            bail!("Downstream checks must be planned, and their unexpected failures must fail the workflow");
         }
         if dependencies(&jobs["tests-pass"])?.into_iter().collect::<BTreeSet<_>>() != BTreeSet::from(["plan", "run"])
             || !jobs["tests-pass"]["if"]
@@ -981,7 +981,6 @@ jobs:
     needs: plan
   downstream:
     needs: plan
-    continue-on-error: true
   tests-pass:
     needs: [plan, run]
     if: always()
@@ -993,12 +992,12 @@ jobs:
             "workflow event keys stay strings"
         );
         validate_workflow(&workflow, true)?;
-        workflow["jobs"]["downstream"]["continue-on-error"] = false.into();
+        workflow["jobs"]["downstream"]["continue-on-error"] = true.into();
         assert!(
             validate_workflow(&workflow, true).is_err(),
-            "consumer incompatibilities cannot become blocking"
+            "unexpected consumer failures cannot leave the workflow successful"
         );
-        workflow["jobs"]["downstream"]["continue-on-error"] = true.into();
+        workflow["jobs"]["downstream"]["continue-on-error"].take();
         workflow["jobs"]["plan"]["steps"][0]["with"]["persist-credentials"] = true.into();
         assert!(
             validate_workflow(&workflow, true).is_err(),
@@ -1009,6 +1008,11 @@ jobs:
         assert!(
             validate_workflow(&workflow, true).is_err(),
             "the planner must remain blocking"
+        );
+        workflow["jobs"]["tests-pass"]["needs"] = json!(["plan", "run", "downstream"]);
+        assert!(
+            validate_workflow(&workflow, true).is_err(),
+            "consumer incompatibilities cannot become blocking"
         );
         workflow["jobs"]["run"]["needs"] = "missing".into();
         assert!(

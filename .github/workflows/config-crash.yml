@@ -1,0 +1,26 @@
+name: config-crash-experiment
+on:
+  push:
+    branches: [claude/config-fsync-crash-experiment]
+permissions:
+  contents: read
+jobs:
+  crash:
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [base, pr]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Remove the sync for the base variant
+        if: matrix.variant == 'base'
+        run: |
+          sed -i '/self.lock.with_mut(|file| file.sync_all()).ok();/d' gix/src/config/file_mut.rs
+          git diff --exit-code -- gix && exit 1 || git diff -- gix
+      - run: sudo apt-get install -y strace
+      - run: cargo build -p gix --no-default-features --features sha1,basic --example config-crash
+      - run: sudo ./crash.sh target/debug/examples/config-crash

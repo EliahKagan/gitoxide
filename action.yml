@@ -1,0 +1,7 @@
+name: Root action probe
+description: Print a message
+runs:
+  using: composite
+  steps:
+    - run: echo "root action ran"
+      shell: bash

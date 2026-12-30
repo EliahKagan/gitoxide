@@ -202,26 +202,7 @@ pub fn execute(root: &Path, name: &str, checkout: &Path) -> Result<()> {
         "--message-format=json-render-diagnostics",
     ]);
     feature_args(&mut command, consumer);
-    compare_with_expectation(consumer, check(&mut command, &local_gix))
-}
-
-/// Succeed if `result`, the outcome of checking `consumer`, is an expected failure. Also succeed if
-/// it is an unexpected success, since the consumer usually caused it, not the change under test.
-fn compare_with_expectation(consumer: &Consumer<'_>, result: Result<()>) -> Result<()> {
-    if !consumer.expected_failure {
-        return result;
-    }
-    let name = consumer.name;
-    match result {
-        Ok(()) => eprintln!(
-            "::warning title={name} passes unexpectedly::If `{name}` now passes reliably, remove its `expected-failure` setting in `gix/Cargo.toml`, so that CI reports when it breaks again."
-        ),
-        Err(error) => {
-            eprintln!("{error:?}");
-            eprintln!("::notice title={name} fails as expected::See the log for details.");
-        }
-    }
-    Ok(())
+    check(consumer, &mut command, &local_gix)
 }
 
 fn libraries(metadata: &Value) -> Result<BTreeMap<String, PathBuf>> {
@@ -343,13 +324,36 @@ fn rewrite_document(document: &mut DocumentMut, libraries: &BTreeMap<String, Pat
     Ok(())
 }
 
-fn check(command: &mut Command, manifest: &Path) -> Result<()> {
+/// Run `command`, a `cargo check` of `consumer`, and require that it builds the `gix` at `manifest`.
+///
+/// If the consumer is expected to fail, a failure that Cargo reports is tolerated. Failing to run
+/// Cargo isn't, nor is a build that succeeds without the local `gix`, since neither says anything
+/// about compatibility.
+fn check(consumer: &Consumer<'_>, command: &mut Command, manifest: &Path) -> Result<()> {
+    let name = consumer.name;
     let manifest = manifest
         .canonicalize()
         .or_raise(|| message("Locate local gix manifest"))?;
-    let stdout = output(command.stdout(Stdio::piped()).stderr(Stdio::inherit()))?;
+    let output = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .output()
+        .or_raise(|| message!("Could not run {command:?}"))?;
+    match output.status.code() {
+        Some(0) => {}
+        // Cargo uses this for both compiler and dependency resolution errors. Either can be an
+        // incompatibility: a consumer may request a feature that `gix` no longer has.
+        Some(101) if consumer.expected_failure => {
+            eprintln!("::notice title={name} fails as expected::See the log for details.");
+            return Ok(());
+        }
+        Some(101) => bail!(
+            "`{name}` fails unexpectedly. If the change under test breaks it deliberately, or `{name}` itself changed, add `expected-failure = true` to it in `gix/Cargo.toml`."
+        ),
+        _ => bail!("{command:?} did not complete: {}", output.status),
+    }
     let mut compiled_local_gix = false;
-    for event in serde_json::Deserializer::from_slice(&stdout).into_iter::<Value>() {
+    for event in serde_json::Deserializer::from_slice(&output.stdout).into_iter::<Value>() {
         let event = event.or_raise(|| message("Parse cargo check output"))?;
         if event["reason"] == "compiler-artifact" {
             let path = event["manifest_path"]
@@ -364,6 +368,11 @@ fn check(command: &mut Command, manifest: &Path) -> Result<()> {
     // A declared optional dependency is not proof that the selected build uses it.
     if !compiled_local_gix {
         bail!("Downstream cargo check did not build local gix; check its selected package, features, and target");
+    }
+    if consumer.expected_failure {
+        eprintln!(
+            "::warning title={name} passes unexpectedly::If `{name}` now passes reliably, remove its `expected-failure` setting in `gix/Cargo.toml`, so that CI reports when it breaks again."
+        );
     }
     Ok(())
 }
@@ -412,35 +421,6 @@ mod tests {
             );
         }
         Ok(())
-    }
-
-    #[test]
-    fn only_unexpected_failures_fail() {
-        for (expected_failure, passes, succeeds) in [
-            (false, true, true),
-            (false, false, false),
-            (true, true, true),
-            (true, false, true),
-        ] {
-            let consumer = Consumer {
-                name: "test",
-                repository: "owner/repo",
-                package: "application",
-                features: Vec::new(),
-                default_features: true,
-                expected_failure,
-            };
-            let result = if passes {
-                Ok(())
-            } else {
-                Err(message("incompatible").into())
-            };
-            assert_eq!(
-                compare_with_expectation(&consumer, result).is_ok(),
-                succeeds,
-                "expected failure: {expected_failure}, passes: {passes}"
-            );
-        }
     }
 
     #[test]
@@ -637,11 +617,13 @@ application = { path = "../application", features = ["exercise"] }
             command
         };
         let local_gix = local.join("gix/Cargo.toml");
-        check(&mut check_command(&consumer), &local_gix)?;
-        check(&mut check_command(&consumer), &local_gix)?;
+        check(&consumer, &mut check_command(&consumer), &local_gix)?;
+        check(&consumer, &mut check_command(&consumer), &local_gix)?;
+        consumer.expected_failure = true;
+        check(&consumer, &mut check_command(&consumer), &local_gix).expect("an unexpected success is not a failure");
         consumer.features.clear();
         assert!(
-            check(&mut check_command(&consumer), &local_gix)
+            check(&consumer, &mut check_command(&consumer), &local_gix)
                 .expect_err("an inactive optional dependency is not downstream coverage")
                 .to_string()
                 .contains("did not build local gix")
@@ -661,7 +643,7 @@ gix-hash.workspace = true
 "#,
         )?;
         assert!(
-            check(&mut check_command(&consumer), &local_gix)
+            check(&consumer, &mut check_command(&consumer), &local_gix)
                 .expect_err("dev dependencies are not compiled by cargo check")
                 .to_string()
                 .contains("did not build local gix")
@@ -673,6 +655,24 @@ gix-hash.workspace = true
         assert!(
             String::from_utf8_lossy(&failure.stderr).contains("the downstream disabled gix defaults"),
             "json-render-diagnostics keeps Rust errors on stderr, which the runner inherits even on failure"
+        );
+        check(&consumer, &mut failing, &local_gix).expect("an expected failure is tolerated");
+        for (command, reason) in [
+            (&mut Command::new(fixture.path.join("missing-cargo")), "Could not run"),
+            (command(&local).args(["check", "--invalid-option"]), "did not complete"),
+            (command(&local).arg("--version"), "Parse cargo check output"),
+        ] {
+            let Err(error) = check(&consumer, command, &local_gix) else {
+                panic!("expecting a failure doesn't excuse a check that wasn't performed: no {reason:?} error");
+            };
+            assert!(error.to_string().contains(reason), "expected {reason:?}, got {error}");
+        }
+        consumer.expected_failure = false;
+        assert!(
+            check(&consumer, &mut failing, &local_gix)
+                .expect_err("other failures are not tolerated")
+                .to_string()
+                .contains("fails unexpectedly")
         );
         Ok(())
     }

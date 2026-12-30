@@ -105,9 +105,12 @@ fn main() -> Result<()> {
             bail!("Downstream checks run only in GitHub Actions");
         }
         let result = downstream::execute(&current_dir, name, checkout);
-        if result.is_err() {
+        if let Err(error) = &result {
+            // A workflow command is a single line. The whole error is printed on exit.
+            let error = error.to_string();
+            let problem = error.lines().next().unwrap_or_default();
             eprintln!(
-                "::error title={name} fails unexpectedly::See the errors above and below. If the change under test breaks `{name}` deliberately, or `{name}` itself changed, add `expected-failure = true` to it in `gix/Cargo.toml`. This does not block merging."
+                "::error title=Checking {name} failed::{problem}%0ASee the log for details. This does not block merging."
             );
         }
         return result;

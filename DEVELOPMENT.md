@@ -696,6 +696,10 @@ does not block merging, because it can come from a change in the consumer. When 
 consumer deliberately, add `expected-failure = true` in the same PR. When such a consumer passes, its
 job warns about that. Remove the setting once it passes reliably, so that CI reports when it breaks
 again.
+The setting covers only failures that Cargo itself reports. The job still fails if Cargo can't run, or
+succeeds without building local `gix`. Cargo's exit status doesn't distinguish incompatibilities from
+other problems, such as an unreachable registry or a failing build script, so those are tolerated too.
+
 The jobs print the upstream revision. Because they run code from the consumers' repositories, they
 have no access to GitHub Actions caches.
 

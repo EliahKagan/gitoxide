@@ -54,6 +54,8 @@ use app::{
     SelectionRelation, SharedCommitRow, State,
 };
 use command_menu::{Command as MenuCommand, CommandId};
+#[cfg(not(unix))]
+use crossterm::event::poll as poll_terminal_event;
 use crossterm::{
     clipboard::CopyToClipboard,
     cursor,
@@ -82,6 +84,8 @@ use ratatui::{
     layout::{Position, Rect},
     text::Line,
 };
+#[cfg(unix)]
+use terminal_wait::poll_terminal_event;
 
 const EVENT_BATCH_SIZE: usize = 256;
 const OBJECT_CACHE_SIZE: usize = 4 * 1024 * 1024;
@@ -1283,7 +1287,7 @@ fn is_key_press(event: &TerminalEvent) -> bool {
 
 fn read_terminal_event() -> std::io::Result<Option<TerminalEvent>> {
     while !interrupt::requested() {
-        if event::poll(REF_EVENT_INTERVAL)? {
+        if poll_terminal_event(REF_EVENT_INTERVAL)? {
             let event = event::read()?;
             return Ok((!gix::parallel::lock(&TERMINAL_REPLIES).consume(&event)).then_some(event));
         }
@@ -2396,7 +2400,7 @@ fn event_loop(
                 && !refresh_pending
                 && !ref_tree_refresh_pending
                 && pending_terminal_event.is_none()
-                && !event::poll(Duration::ZERO).or_error()?
+                && !poll_terminal_event(Duration::ZERO).or_error()?
             {
                 while let Some(index) = worktree_preview_queue.pop_front() {
                     if worktree_previews.get(index).is_some_and(Option::is_none) {
@@ -2803,7 +2807,7 @@ fn event_loop(
             // Read queued releases and shortcuts before promoting: drawing may have crossed the deadline.
             prefix_input.timeout(Instant::now()) == Some(Duration::ZERO)
                 && pending_terminal_event.is_none()
-                && !event::poll(Duration::ZERO).or_error()?
+                && !poll_terminal_event(Duration::ZERO).or_error()?
                 && prefix_input.promote(&mut app, Instant::now())
         } else {
             prefix_input.cancel(&mut app)
@@ -2873,7 +2877,7 @@ fn event_loop(
                         continue;
                     }
                     let event = match timeout {
-                        Some(timeout) if event::poll(timeout.min(REF_EVENT_INTERVAL)).or_error()? => {
+                        Some(timeout) if poll_terminal_event(timeout.min(REF_EVENT_INTERVAL)).or_error()? => {
                             read_terminal_event().or_error()?
                         }
                         Some(_) => None,
@@ -3752,7 +3756,7 @@ fn event_loop(
                     if matches!(kind, MouseEventKind::ScrollUp | MouseEventKind::ScrollDown) {
                         while distance < EVENT_BATCH_SIZE
                             && !interrupt::requested()
-                            && event::poll(Duration::ZERO).or_error()?
+                            && poll_terminal_event(Duration::ZERO).or_error()?
                         {
                             let Some(next) = read_terminal_event().or_error()? else {
                                 continue;

@@ -6,7 +6,7 @@ use std::{
         unix::net::UnixStream,
     },
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, OnceLock},
     time::{Duration, Instant},
 };
 
@@ -16,6 +16,7 @@ use gix::{
     error::{ResultExt, message},
     notify::plumbing::{Budget, Loss, Watch, Watcher},
 };
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use signal_hook::{
     consts::{SIGHUP, SIGWINCH, TERM_SIGNALS},
     low_level,
@@ -27,6 +28,58 @@ use tokio::{
 };
 
 use crate::{FilesystemMonitor, interrupt, read_terminal_event};
+
+/// Return the terminal that Crossterm reads from: standard input if it is a terminal, or `/dev/tty`.
+///
+/// Keep the first result, as standard input no longer looks like a terminal once it is disconnected.
+fn tty() -> io::Result<&'static OwnedFd> {
+    static TTY: OnceLock<OwnedFd> = OnceLock::new();
+    if let Some(tty) = TTY.get() {
+        return Ok(tty);
+    }
+    let stdin = io::stdin();
+    let tty = if stdin.is_terminal() {
+        stdin.as_fd().try_clone_to_owned()?
+    } else {
+        std::fs::File::options().read(true).write(true).open("/dev/tty")?.into()
+    };
+    Ok(TTY.get_or_init(|| tty))
+}
+
+/// Like [`event::poll()`] with `timeout`, but fail if the terminal is disconnected.
+///
+/// Crossterm retries EOF forever without returning, even with a zero timeout. Do the waiting here, and only let
+/// Crossterm read right after seeing that the terminal is still connected. A disconnect between that check and
+/// the read can still hang until Crossterm handles EOF itself.
+pub(crate) fn poll_terminal_event(timeout: Duration) -> io::Result<bool> {
+    let tty = tty()?;
+    let deadline = Instant::now() + timeout;
+    let mut wait = Duration::ZERO;
+    loop {
+        let mut fds = [PollFd::new(tty, PollFlags::IN)];
+        let timespec = Timespec::try_from(wait).map_err(io::Error::other)?;
+        match poll(&mut fds, Some(&timespec)) {
+            // Resize signals interrupt the wait, and Crossterm turns them into events.
+            Ok(_) | Err(rustix::io::Errno::INTR) => {}
+            Err(err) => return Err(err.into()),
+        }
+        if fds[0].revents().intersects(PollFlags::HUP | PollFlags::ERR) {
+            return Err(io::Error::new(io::ErrorKind::BrokenPipe, "terminal input disconnected"));
+        }
+        if event::poll(Duration::ZERO)? {
+            return Ok(true);
+        }
+        wait = deadline.saturating_duration_since(Instant::now());
+        if wait.is_zero() {
+            return Ok(false);
+        }
+        if fds[0].revents().contains(PollFlags::IN) {
+            // Crossterm can leave input unread until more arrives. Don't spin on it.
+            std::thread::sleep(wait.min(Duration::from_millis(10)));
+            wait = deadline.saturating_duration_since(Instant::now());
+        }
+    }
+}
 
 pub(crate) struct Wait {
     tty: AsyncFd<OwnedFd>,
@@ -42,18 +95,10 @@ pub(crate) struct Wait {
 impl Wait {
     pub(crate) fn new() -> Result<Self> {
         // Initialize Crossterm's SIGWINCH handler before registering the wake for its resize event.
-        event::poll(Duration::ZERO).or_error()?;
-        let stdin = io::stdin();
-        let tty = if stdin.is_terminal() {
-            stdin.as_fd().try_clone_to_owned()
-        } else {
-            std::fs::File::options()
-                .read(true)
-                .write(true)
-                .open("/dev/tty")
-                .map(Into::into)
-        }
-        .or_raise(|| message("could not open terminal input for event waits"))?;
+        poll_terminal_event(Duration::ZERO).or_error()?;
+        let tty = tty()
+            .and_then(OwnedFd::try_clone)
+            .or_raise(|| message("could not open terminal input for event waits"))?;
         let (read_signals, write_signals) = UnixStream::pair().or_error()?;
         read_signals.set_nonblocking(true).or_error()?;
         let runtime = runtime::Builder::new_current_thread()
@@ -132,7 +177,7 @@ impl Wait {
                     return Ok(None);
                 }
                 // Crossterm can have parsed events buffered after the TTY stops being readable.
-                if event::poll(Duration::ZERO)? {
+                if poll_terminal_event(Duration::ZERO)? {
                     return read_terminal_event();
                 }
                 if deadline.is_some_and(|deadline| deadline <= Instant::now()) {

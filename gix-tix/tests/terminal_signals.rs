@@ -637,36 +637,12 @@ fn structural_diff_color_can_be_enabled_from_no_color_and_persists() -> gix_erro
 
 #[test]
 fn terminal_hangup_exits_without_a_signal() -> gix_error::TestResult {
-    let repository = fixture()?;
-    // Without a controlling terminal, closing the master generates no SIGHUP.
-    let (mut terminal, _) = Pty::spawn(repository.path(), false)?;
-    terminal.wait_for(|output| contains(output, b"second") && contains(output, b"\x1b[?25l"))?;
-    let idle_until = Instant::now() + Duration::from_millis(300);
-    while Instant::now() < idle_until {
-        terminal.pump()?;
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    terminal.disconnect()?;
-    let status = terminal.wait_for_exit()?;
-    assert_eq!(
-        status.code(),
-        Some(1),
-        "closed input must exit with an error, without a signal: {status}"
-    );
-    let home = repository.path().join(".git/tix-test-home");
-    #[cfg(target_os = "macos")]
-    let directory = home.join("Library/Logs/org.GitoxideLabs.tix");
-    #[cfg(target_os = "linux")]
-    let directory = home.join("state/tix");
-    let entry = std::fs::read_dir(directory)?
-        .next()
-        .expect("the invocation creates a daily log")?;
-    let log = std::fs::read_to_string(entry.path())?;
-    assert!(
-        log.contains("tix invocation failed"),
-        "the input error is recorded after terminal teardown: {log}"
-    );
-    Ok(())
+    check_hangup(View::Graph)
+}
+
+#[test]
+fn terminal_hangup_exits_from_the_builtin_diff() -> gix_error::TestResult {
+    check_hangup(View::BuiltinDiff)
 }
 
 // Re-execution gives the child a controlling terminal without unsafe pre_exec/fork code.
@@ -705,6 +681,45 @@ enum View {
     BuiltinDiff,
     PagerAcknowledgement,
     StructuralDiff,
+}
+
+/// Disconnect the terminal while `view` waits for input, and expect a prompt error exit.
+fn check_hangup(view: View) -> gix_error::TestResult {
+    let repository = fixture()?;
+    // Without a controlling terminal, closing the master generates no SIGHUP.
+    let (mut terminal, _) = Pty::spawn(repository.path(), false)?;
+    terminal.wait_for(|output| contains(output, b"second") && contains(output, b"\x1b[?25l"))?;
+    if matches!(view, View::BuiltinDiff) {
+        let viewer_start = terminal.output.len();
+        terminal.master.write_all(b"\t\r")?;
+        terminal.wait_for(|output| contains(&output[viewer_start..], b"/q/Esc back"))?;
+    }
+    let idle_until = Instant::now() + Duration::from_millis(300);
+    while Instant::now() < idle_until {
+        terminal.pump()?;
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    terminal.disconnect()?;
+    let status = terminal.wait_for_exit()?;
+    assert_eq!(
+        status.code(),
+        Some(1),
+        "closed input must exit with an error, without a signal: {status}"
+    );
+    let home = repository.path().join(".git/tix-test-home");
+    #[cfg(target_os = "macos")]
+    let directory = home.join("Library/Logs/org.GitoxideLabs.tix");
+    #[cfg(target_os = "linux")]
+    let directory = home.join("state/tix");
+    let entry = std::fs::read_dir(directory)?
+        .next()
+        .expect("the invocation creates a daily log")?;
+    let log = std::fs::read_to_string(entry.path())?;
+    assert!(
+        log.contains("tix invocation failed"),
+        "the input error is recorded after terminal teardown: {log}"
+    );
+    Ok(())
 }
 
 fn check_shutdown(signal: Option<Signal>, view: View) -> gix_error::TestResult {

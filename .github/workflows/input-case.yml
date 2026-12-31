@@ -1,0 +1,14 @@
+# For GitoxideLabs/gitoxide#3445: do input names that differ only by case conflict?
+name: input-case
+on: push
+permissions:
+  contents: read
+jobs:
+  j:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          Persist-Credentials: true
+      - run: git config --includes --name-only --get-regexp '\.extraheader$'

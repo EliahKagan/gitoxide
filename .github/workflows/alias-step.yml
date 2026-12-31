@@ -1,0 +1,13 @@
+# For GitoxideLabs/gitoxide#3445: a whole step given as a YAML alias.
+name: alias-step
+on: push
+permissions:
+  contents: read
+jobs:
+  j:
+    runs-on: ubuntu-latest
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - *checkout
+      - run: git config --includes --name-only --get-regexp '\.extraheader$'

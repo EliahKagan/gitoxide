@@ -1,0 +1,12 @@
+# For GitoxideLabs/gitoxide#3445.
+name: parallel-mapping
+on: push
+permissions:
+  contents: read
+jobs:
+  j:
+    runs-on: ubuntu-latest
+    steps:
+      - parallel:
+          uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - run: echo done

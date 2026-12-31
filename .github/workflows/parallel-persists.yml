@@ -1,0 +1,28 @@
+# For GitoxideLabs/gitoxide#3445: checkouts inside `parallel` that omit `persist-credentials`.
+# Every job passes only if a later step has the credential. Only setting names are printed.
+name: parallel-persists
+on: push
+permissions:
+  contents: read
+jobs:
+  usual:
+    runs-on: ubuntu-latest
+    steps:
+      - parallel:
+          - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+          - run: echo hi
+      - run: git config --includes --name-only --get-regexp '\.extraheader$'
+  mixed-case:
+    runs-on: ubuntu-latest
+    steps:
+      - parallel:
+          - uses: Actions/Checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+          - run: echo hi
+      - run: git config --includes --name-only --get-regexp '\.extraheader$'
+  double-slash:
+    runs-on: ubuntu-latest
+    steps:
+      - parallel:
+          - uses: actions//checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+          - run: echo hi
+      - run: git config --includes --name-only --get-regexp '\.extraheader$'

@@ -1,0 +1,38 @@
+# For GitoxideLabs/gitoxide#3445: does whitespace after `actions/checkout/` still run checkout?
+name: uses-subpath-whitespace
+on:
+  push:
+    branches: ['claude/uses-subpath-whitespace-probe']
+permissions:
+  contents: read
+jobs:
+  space-linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: "actions/checkout/ @3d3c42e5aac5ba805825da76410c181273ba90b1"
+      - run: git config --list --name-only --show-origin
+  space-windows:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: "actions/checkout/ @3d3c42e5aac5ba805825da76410c181273ba90b1"
+      - run: git config --list --name-only --show-origin
+  tab-linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: "actions/checkout/\t@3d3c42e5aac5ba805825da76410c181273ba90b1"
+      - run: git config --list --name-only --show-origin
+  nbsp-linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: "actions/checkout/\u00a0@3d3c42e5aac5ba805825da76410c181273ba90b1"
+      - run: git config --list --name-only --show-origin
+  dotspace-windows:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: "actions/checkout/. @3d3c42e5aac5ba805825da76410c181273ba90b1"
+      - run: git config --list --name-only --show-origin

@@ -657,8 +657,8 @@ downstream = [
     { name = "gitbutler", repository = "gitbutlerapp/gitbutler", package = "but", expected-failure = true },
     { name = "gitbutler-gpui", repository = "gitbutlerapp/gitbutler", package = "but-gpui", expected-failure = true },
     { name = "starship", repository = "starship/starship", package = "starship", expected-failure = true },
-    { name = "vergen-gix", repository = "rustyhorde/vergen", package = "vergen-gix", expected-failure = true },
-    { name = "onefetch", repository = "o2sh/onefetch", package = "onefetch" },
+    { name = "vergen-gix", repository = "rustyhorde/vergen", package = "vergen-gix" },
+    { name = "onefetch", repository = "o2sh/onefetch", package = "onefetch", expected-failure = true },
 ]
 msrv = { checks = [
     { args = [

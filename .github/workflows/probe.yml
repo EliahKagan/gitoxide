@@ -1,0 +1,32 @@
+# Checks which `uses` forms GitHub runs as `actions/checkout`, for the review of
+# GitoxideLabs/gitoxide#3445. Prints only the names of any credential settings.
+name: checkout-check-gaps
+on: push
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  parallel-checkout:
+    runs-on: ubuntu-latest
+    steps:
+      - parallel:
+          - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+          - run: echo hi
+      - run: git config --local --name-only --get-regexp 'includeif|extraheader'
+  trailing-space-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: "actions/checkout/ @3d3c42e5aac5ba805825da76410c181273ba90b1"
+      - run: git config --local --name-only --get-regexp 'includeif|extraheader'
+  trailing-space-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: "actions/checkout/ @3d3c42e5aac5ba805825da76410c181273ba90b1"
+      - run: git config --local --name-only --get-regexp 'includeif|extraheader'
+  three-dots-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: "actions/checkout/...@3d3c42e5aac5ba805825da76410c181273ba90b1"
+      - run: git config --local --name-only --get-regexp 'includeif|extraheader'

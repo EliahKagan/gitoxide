@@ -1,5 +1,5 @@
-# For GitoxideLabs/gitoxide#3445: are inputs differing only in case accepted?
-name: input-case-duplicate
+# For GitoxideLabs/gitoxide#3445: does GitHub apply a merge key in `with`?
+name: merge-key-with
 on:
   push:
     branches: ["claude/uses-subpath-whitespace-probe"]
@@ -13,4 +13,5 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          Persist-Credentials: true
+          <<:
+            persist-credentials: true

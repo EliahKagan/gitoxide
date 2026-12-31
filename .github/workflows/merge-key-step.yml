@@ -1,5 +1,5 @@
-# For GitoxideLabs/gitoxide#3445: is a mapping accepted for `parallel`?
-name: parallel-mapping
+# For GitoxideLabs/gitoxide#3445: does GitHub apply a merge key in a step?
+name: merge-key-step
 on:
   push:
     branches: ["claude/uses-subpath-whitespace-probe"]
@@ -10,5 +10,5 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - parallel:
+      - <<:
           uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1

@@ -1,0 +1,16 @@
+# For GitoxideLabs/gitoxide#3445: are inputs differing only in case accepted?
+name: input-case-duplicate
+on:
+  push:
+    branches: ["claude/uses-subpath-whitespace-probe"]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          Persist-Credentials: true

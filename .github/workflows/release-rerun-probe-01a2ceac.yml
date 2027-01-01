@@ -7,10 +7,11 @@ defaults:
   run:
     shell: bash
 env:
+  # A missing variable can compare equal to '0'. Use an empty string in its place.
   RELEASE_MODE: >-
     ${{ case(
-      contains(fromJSON('["true", "yes", "1"]'), vars.RELEASE_RERUN_PROBE_01A2CEAC5DA8), 'draft',
-      contains(fromJSON('["false", "no", "0"]'), vars.RELEASE_RERUN_PROBE_01A2CEAC5DA8), 'publish',
+      contains(fromJSON('["true", "yes", "1"]'), vars.RELEASE_RERUN_PROBE_01A2CEAC5DA8 || ''), 'draft',
+      contains(fromJSON('["false", "no", "0"]'), vars.RELEASE_RERUN_PROBE_01A2CEAC5DA8 || ''), 'publish',
       'invalid') }}
 
 jobs:
@@ -18,68 +19,59 @@ jobs:
     if: github.repository == 'EliahKagan/gitoxide'
     runs-on: ubuntu-slim
     outputs:
-      publish: ${{ steps.release-mode.outputs.publish }}
-      mode: ${{ env.RELEASE_MODE }}
-      attempt: ${{ github.run_attempt }}
+      # Simulate an earlier attempt that permitted publication.
+      mode: publish
     steps:
-      - name: Validate DRY_RUN_RELEASE
-        id: release-mode
+      - name: Check missing variable
         env:
-          DRY_RUN_RELEASE: ${{ vars.RELEASE_RERUN_PROBE_01A2CEAC5DA8 }}
+          RAW: ${{ toJSON(vars.RELEASE_RERUN_PROBE_01A2CEAC5DA8) }}
+          DIRECT: ${{ contains(fromJSON('["false", "no", "0"]'), vars.RELEASE_RERUN_PROBE_01A2CEAC5DA8) }}
         run: |
-          shopt -s nocasematch
-          case "$DRY_RUN_RELEASE" in
-          true | yes | 1 ) echo 'publish=false' >> "$GITHUB_OUTPUT" ;;
-          false | no | 0 ) echo 'publish=true' >> "$GITHUB_OUTPUT" ;;
-          * )
-            echo '::error::Set the Actions variable DRY_RUN_RELEASE to true, yes or 1 to keep a draft, or false, no or 0 to allow publication. Omit whitespace.'
-            exit 1
-            ;;
-          esac
-      - name: Record original observation
-        env:
-          CURRENT: ${{ vars.RELEASE_RERUN_PROBE_01A2CEAC5DA8 }}
-          SAVED: ${{ steps.release-mode.outputs.publish }}
-        run: printf 'BASE attempt=%s vars=<%s> env=%s publish=%s\n' "$GITHUB_RUN_ATTEMPT" "$CURRENT" "$RELEASE_MODE" "$SAVED"
+          printf 'Missing variable as JSON = %s, direct match = %s, mode = %s\n' "$RAW" "$DIRECT" "$RELEASE_MODE"
+          test "$RELEASE_MODE" = invalid
+      - name: Invalid input detected
+        if: env.RELEASE_MODE != 'draft' && env.RELEASE_MODE != 'publish'
+        run: echo 'Would reject before checkout'
 
-  build-release:
+  publish-release:
     needs: [create-release]
     runs-on: ubuntu-slim
     steps:
-      - name: Observe the retried job
-        env:
-          CURRENT: ${{ vars.RELEASE_RERUN_PROBE_01A2CEAC5DA8 }}
-          ORIGINAL: ${{ needs.create-release.outputs.attempt }}
-        run: printf 'BUILD attempt=%s original=%s vars=<%s> env=%s\n' "$GITHUB_RUN_ATTEMPT" "$ORIGINAL" "$CURRENT" "$RELEASE_MODE"
-      - name: Fail only when the producer also ran this attempt
-        if: needs.create-release.outputs.attempt == github.run_attempt
-        run: exit 1
-
-  publish-release:
-    needs: [create-release, build-release]
-    runs-on: ubuntu-slim
-    steps:
-      - name: Compare observations
-        env:
-          CURRENT: ${{ vars.RELEASE_RERUN_PROBE_01A2CEAC5DA8 }}
-          SAVED: ${{ needs.create-release.outputs.publish }}
-          ORIGINAL: ${{ needs.create-release.outputs.attempt }}
-          MODE: ${{ needs.create-release.outputs.mode }}
-        run: |
-          printf 'COMPARE attempt=%s original=%s saved_publish=%s saved_mode=%s vars=<%s> env=%s\n' \
-            "$GITHUB_RUN_ATTEMPT" "$ORIGINAL" "$SAVED" "$MODE" "$CURRENT" "$RELEASE_MODE"
-      - name: Upstream condition
-        if: vars.RELEASE_RERUN_PROBE_01A2CEAC5DA8 != 'true' && vars.RELEASE_RERUN_PROBE_01A2CEAC5DA8 != 'yes' && vars.RELEASE_RERUN_PROBE_01A2CEAC5DA8 != '1'
-        run: echo 'Upstream would publish'
-      - name: PR condition
-        if: needs.create-release.outputs.publish == 'true'
-        run: echo 'PR would publish'
-      - name: Direct allowlist
-        if: contains(fromJSON('["false", "no", "0"]'), vars.RELEASE_RERUN_PROBE_01A2CEAC5DA8)
-        run: echo 'Direct allowlist would publish'
       - name: Disagreement
         if: needs.create-release.outputs.mode != env.RELEASE_MODE
-        run: echo 'Would stop on disagreement'
+        run: echo 'Would stop before checking assets'
       - name: Both decisions permit
         if: needs.create-release.outputs.mode == 'publish' && env.RELEASE_MODE == 'publish'
-        run: echo 'Both would permit publication'
+        run: exit 1
+
+  spellings:
+    if: github.repository == 'EliahKagan/gitoxide'
+    runs-on: ubuntu-slim
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { value: '0', expected: 'publish' }
+          - { value: 'FaLsE', expected: 'publish' }
+          - { value: 'nO', expected: 'publish' }
+          - { value: '1', expected: 'draft' }
+          - { value: 'TrUe', expected: 'draft' }
+          - { value: 'YeS', expected: 'draft' }
+          - { value: '', expected: 'invalid' }
+          - { value: 'falſe', expected: 'invalid' }
+          - { value: 'yeſ', expected: 'invalid' }
+          - { value: '0 ', expected: 'invalid' }
+          - { value: ' false', expected: 'invalid' }
+          - { value: '00', expected: 'invalid' }
+          - { value: '０', expected: 'invalid' }
+    env:
+      EXPECTED: ${{ matrix.expected }}
+      RELEASE_MODE: >-
+        ${{ case(
+          contains(fromJSON('["true", "yes", "1"]'), matrix.value || ''), 'draft',
+          contains(fromJSON('["false", "no", "0"]'), matrix.value || ''), 'publish',
+          'invalid') }}
+    steps:
+      - run: |
+          printf 'Expected %s, got %s\n' "$EXPECTED" "$RELEASE_MODE"
+          test "$EXPECTED" = "$RELEASE_MODE"

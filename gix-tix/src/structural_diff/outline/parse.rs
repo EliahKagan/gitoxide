@@ -184,6 +184,13 @@ fn rust_children(parent: Node<'_>, source: &Arc<str>) -> Vec<Item> {
         if matches!(node.kind(), "line_comment" | "block_comment") {
             continue;
         }
+        // At the top level, a macro call followed by `;` is parsed as an expression statement.
+        let node = match node.kind() {
+            "expression_statement" => node.named_child(0).unwrap_or(node),
+            _ => node,
+        };
+        // Attributes belong to this node even if it isn't outlined, and never to a later one.
+        let attributes = std::mem::take(&mut attributes);
         let mut item = if tuple {
             tuple_field(node, visibility.take(), source)
         } else {
@@ -207,7 +214,6 @@ fn rust_children(parent: Node<'_>, source: &Arc<str>) -> Vec<Item> {
                 parameters.header.start += prefix;
                 parameters.header.end += prefix;
             }
-            attributes.clear();
         }
         item.contains_tests = item.test_only || item.children.iter().any(|child| child.contains_tests);
         items.push(item);

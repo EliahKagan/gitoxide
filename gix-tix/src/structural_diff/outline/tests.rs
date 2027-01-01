@@ -858,3 +858,96 @@ fn many_declarations_on_one_line_do_not_repeat_the_whole_line() -> TestResult {
     );
     Ok(())
 }
+
+#[test]
+fn attributes_before_top_level_macro_calls_do_not_apply_to_the_next_item() -> TestResult {
+    let all = Options::default();
+    let production_only = Options {
+        production_only: true,
+        ..Options::default()
+    };
+    for (call, header) in [
+        ("check!(A);", "check!(…)"),
+        ("check![A];", "check![…]"),
+        ("check!{A};", "check!{ … }"),
+        ("check!{A}", "check!{ … }"),
+    ] {
+        let before = format!("#[cfg(test)]\n{call}\npub fn production() {{ before(); }}");
+        let prepared = PreparedDiff::new(&before, &before.replace("before", "after"), Language::Rust)?;
+        assert_eq!(
+            text(&prepared, &all),
+            format!(" #[cfg(…)]\n {header}\n~pub fn production() {{ … }}"),
+            "the attribute stays on the unchanged macro call: {call}"
+        );
+        assert_eq!(
+            text(&prepared, &production_only),
+            "~pub fn production() { … }",
+            "the changed function is production code: {call}"
+        );
+
+        let prepared = PreparedDiff::new(&before, &before.replace('A', "B"), Language::Rust)?;
+        assert!(
+            text(&prepared, &all).starts_with(&format!("~#[cfg(…)]\n~{header}")),
+            "a changed macro call is shown: {call}"
+        );
+        assert!(
+            !prepared.has_changes(&production_only),
+            "a changed macro call that is only for tests is hidden: {call}"
+        );
+
+        let before = before.replace("cfg(test)", "cfg(unix)");
+        let after = "pub fn production() { before(); }";
+        let prepared = PreparedDiff::new(&before, after, Language::Rust)?;
+        assert!(
+            text(&prepared, &production_only).starts_with(&format!("-#[cfg(…)]\n-{header}")),
+            "an attribute is removed together with its macro call: {call}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn all_attributes_before_an_item_apply_to_it() -> TestResult {
+    let before = "#[cfg(test)]
+// Comments can be between attributes.
+#[rustfmt::skip]
+check!(before);
+#[inline]
+#[must_use]
+pub fn production() -> u8 { before() }";
+    let prepared = PreparedDiff::new(before, &before.replace("before", "after"), Language::Rust)?;
+    let production = "~#[inline]\n~#[must_use]\n~pub fn production() -> u8 { … }";
+    assert_eq!(
+        text(&prepared, &Options::default()),
+        format!("~#[cfg(…)]\n~#[rustfmt::skip]\n~check!(…)\n{production}"),
+        "each item is shown with all of its own attributes"
+    );
+    let options = Options {
+        production_only: true,
+        ..Options::default()
+    };
+    assert_eq!(
+        text(&prepared, &options),
+        production,
+        "a test attribute applies even if another attribute follows it"
+    );
+    Ok(())
+}
+
+#[test]
+fn attributes_before_statements_without_an_outline_do_not_apply_to_the_next_item() -> TestResult {
+    let before = "#[cfg(test)]
+let skipped = 1;
+pub fn production() { before(); }";
+    let prepared = PreparedDiff::new(before, &before.replace("before", "after"), Language::Rust)?;
+    let options = Options {
+        production_only: true,
+        ..Options::default()
+    };
+    assert_eq!(
+        text(&prepared, &options),
+        "~pub fn production() { … }",
+        "the function is production code without attributes"
+    );
+    Ok(())
+}

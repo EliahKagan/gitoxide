@@ -19,59 +19,37 @@ jobs:
     if: github.repository == 'EliahKagan/gitoxide'
     runs-on: ubuntu-slim
     outputs:
-      # Simulate an earlier attempt that permitted publication.
-      mode: publish
+      mode: ${{ env.RELEASE_MODE }}
     steps:
-      - name: Check missing variable
+      - name: Reject an invalid setting
+        if: env.RELEASE_MODE != 'draft' && env.RELEASE_MODE != 'publish'
+        run: exit 1
+      - name: Verify the repository variable and fallback expression
         env:
           RAW: ${{ toJSON(vars.RELEASE_RERUN_PROBE_01A2CEAC5DA8) }}
-          DIRECT: ${{ contains(fromJSON('["false", "no", "0"]'), vars.RELEASE_RERUN_PROBE_01A2CEAC5DA8) }}
+          GUARDED: ${{ toJSON(vars.RELEASE_RERUN_PROBE_01A2CEAC5DA8 || '') }}
         run: |
-          printf 'Missing variable as JSON = %s, direct match = %s, mode = %s\n' "$RAW" "$DIRECT" "$RELEASE_MODE"
-          test "$RELEASE_MODE" = invalid
-      - name: Invalid input detected
-        if: env.RELEASE_MODE != 'draft' && env.RELEASE_MODE != 'publish'
-        run: echo 'Would reject before checkout'
+          printf 'raw=%s guarded=%s mode=%s\n' "$RAW" "$GUARDED" "$RELEASE_MODE"
+          test "$RAW" = '"0"'
+          test "$GUARDED" = '"0"'
+          test "$RELEASE_MODE" = publish
 
   publish-release:
     needs: [create-release]
     runs-on: ubuntu-slim
     steps:
-      - name: Disagreement
+      - name: Reject disagreement
         if: needs.create-release.outputs.mode != env.RELEASE_MODE
-        run: echo 'Would stop before checking assets'
-      - name: Both decisions permit
-        if: needs.create-release.outputs.mode == 'publish' && env.RELEASE_MODE == 'publish'
         run: exit 1
-
-  spellings:
-    if: github.repository == 'EliahKagan/gitoxide'
-    runs-on: ubuntu-slim
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { value: '0', expected: 'publish' }
-          - { value: 'FaLsE', expected: 'publish' }
-          - { value: 'nO', expected: 'publish' }
-          - { value: '1', expected: 'draft' }
-          - { value: 'TrUe', expected: 'draft' }
-          - { value: 'YeS', expected: 'draft' }
-          - { value: '', expected: 'invalid' }
-          - { value: 'falſe', expected: 'invalid' }
-          - { value: 'yeſ', expected: 'invalid' }
-          - { value: '0 ', expected: 'invalid' }
-          - { value: ' false', expected: 'invalid' }
-          - { value: '00', expected: 'invalid' }
-          - { value: '０', expected: 'invalid' }
-    env:
-      EXPECTED: ${{ matrix.expected }}
-      RELEASE_MODE: >-
-        ${{ case(
-          contains(fromJSON('["true", "yes", "1"]'), matrix.value || ''), 'draft',
-          contains(fromJSON('["false", "no", "0"]'), matrix.value || ''), 'publish',
-          'invalid') }}
-    steps:
-      - run: |
-          printf 'Expected %s, got %s\n' "$EXPECTED" "$RELEASE_MODE"
-          test "$EXPECTED" = "$RELEASE_MODE"
+      - name: Inert publication marker
+        id: marker
+        if: needs.create-release.outputs.mode == 'publish' && env.RELEASE_MODE == 'publish'
+        env:
+          SAVED: ${{ needs.create-release.outputs.mode }}
+          RAW: ${{ toJSON(vars.RELEASE_RERUN_PROBE_01A2CEAC5DA8) }}
+        run: |
+          printf 'raw=%s saved=%s current=%s\n' "$RAW" "$SAVED" "$RELEASE_MODE"
+          test "$RAW" = '"0"'
+      - name: Require the marker to have run
+        if: steps.marker.outcome != 'success'
+        run: exit 1

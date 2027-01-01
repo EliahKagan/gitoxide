@@ -1,0 +1,149 @@
+# Diagnostic only, for a fork: compares C toolchains for the `installation` job in `release.yml`.
+name: Test installation toolchains
+
+on:
+  push:
+    branches: [claude/test-installation-mingw-toolchains]
+
+permissions:
+  contents: read
+
+jobs:
+  installation:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Each target with a toolchain from MSYS2, in the environments that are not deprecated.
+          - { name: win-msvc ucrt64, rust: stable, target: x86_64-pc-windows-msvc, msystem: UCRT64 }
+          - { name: win-gnu ucrt64, rust: stable-x86_64-gnu, target: x86_64-pc-windows-gnu, msystem: UCRT64 }
+          - { name: win-gnu clang64, rust: stable-x86_64-gnu, target: x86_64-pc-windows-gnu, msystem: CLANG64 }
+          - { name: win32-msvc ucrt64, rust: stable, target: i686-pc-windows-msvc, msystem: UCRT64 }
+          # Controls, as in `release.yml`.
+          - { name: win-gnu mingw64, rust: stable-x86_64-gnu, target: x86_64-pc-windows-gnu, msystem: MINGW64 }
+          - { name: win32-gnu mingw32, rust: stable, target: i686-pc-windows-gnu, msystem: MINGW32 }
+          # Only what the runner image has, without MSYS2.
+          - { name: win-msvc runner, rust: stable, target: x86_64-pc-windows-msvc }
+          - { name: win-gnu runner, rust: stable-x86_64-gnu, target: x86_64-pc-windows-gnu }
+          - { name: win32-msvc runner, rust: stable, target: i686-pc-windows-msvc }
+          - { name: win32-gnu runner, rust: stable, target: i686-pc-windows-gnu, path: 'C:\mingw32\bin' }
+          # The cross compiler from the `msys` repository, which is not part of `MINGW32`.
+          - { name: win32-gnu msys-cross, rust: stable, target: i686-pc-windows-gnu, msystem: UCRT64, install: mingw-w64-cross-mingw32-gcc, path: cross }
+          # No i686 compiler at all, to see whether the one in `C:\mingw32` is what makes it work.
+          - { name: win32-gnu no-i686-gcc, rust: stable, target: i686-pc-windows-gnu }
+
+    name: ${{ matrix.name }}
+    runs-on: windows-latest
+
+    env:
+      RUST: ${{ matrix.rust }}
+      TARGET: ${{ matrix.target }}
+      EXTRA_PATH: ${{ matrix.path }}
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Install Rust
+        run: |
+          rustup update "$RUST"
+          rustup default "$RUST"
+          rustup target add "$TARGET"
+      - uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2.35.0
+        if: matrix.msystem != ''
+        with:
+          msystem: ${{ matrix.msystem }}
+          pacboy: cc:p
+          install: ${{ matrix.install }}
+          path-type: inherit
+      - name: Put the chosen toolchain first in PATH
+        if: startsWith(matrix.path, 'C:')
+        run: printf '%s\n' "$EXTRA_PATH" >> "$GITHUB_PATH"
+      - name: Install with MSYS2
+        if: matrix.msystem != ''
+        run: |
+          if [[ "$EXTRA_PATH" == cross ]]; then PATH="/opt/bin:$PATH"; type -a i686-w64-mingw32-gcc; fi
+          type -a gcc cc clang || true
+          gcc -dumpmachine || true
+          gcc --version || true
+          cargo +"$RUST" install --target "$TARGET" --no-default-features \
+            --features max-pure --target-dir install-artifacts --debug --force gitoxide
+        shell: msys2 {0}
+      - name: Install without MSYS2
+        if: matrix.msystem == ''
+        run: |
+          type -a gcc cc clang || true
+          gcc -dumpmachine || true
+          gcc --version || true
+          cargo +"$RUST" install --target "$TARGET" --no-default-features \
+            --features max-pure --target-dir install-artifacts --debug --force gitoxide
+      - name: Show the C runtime and run the installed binary
+        run: |
+          gix="$(cygpath -u "$USERPROFILE")/.cargo/bin/gix.exe"
+          file -- "$gix"
+          /c/mingw64/bin/objdump.exe -p "$gix" | grep 'DLL Name' | sort -u
+          "$gix" --version
+          "$gix" clone --bare https://github.com/GitoxideLabs/learning-rust-with-gitoxide.git cloned 2>&1 | tail -n 3
+
+  gix-reqwest:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: reqwest x86_64-gnu ucrt64
+            rust: stable-x86_64-pc-windows-gnu
+            target: x86_64-pc-windows-gnu
+            features: --features blocking,gzip,brotli,zstd,deflate,query,form,json,multipart,stream
+            packages: mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-clang mingw-w64-ucrt-x86_64-nasm
+            path: C:\msys64\ucrt64\bin
+            nasm: "1"
+          - name: reqwest i686-gnu runner
+            rust: stable
+            target: i686-pc-windows-gnu
+            features: --no-default-features --features blocking,gzip,brotli,zstd,deflate,query,form,json,multipart,stream,native-tls,http2
+            path: C:\mingw32\bin
+            nasm: "0"
+    name: ${{ matrix.name }}
+    runs-on: windows-latest
+    env:
+      RUST: ${{ matrix.rust }}
+      TARGET: ${{ matrix.target }}
+      FEATURES: ${{ matrix.features }}
+      EXTRA_PATH: ${{ matrix.path }}
+      AWS_LC_SYS_PREBUILT_NASM: ${{ matrix.nasm }}
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST" --profile minimal --force-non-host
+          rustup default "$RUST" --force-non-host
+          rustup target add "$TARGET"
+      - uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2.35.0
+        if: matrix.packages != ''
+        with:
+          msystem: UCRT64
+          release: false
+          update: true
+          install: ${{ matrix.packages }}
+      - name: Configure GNU build tools
+        run: |
+          printf '%s\n' "$EXTRA_PATH" >> "$GITHUB_PATH"
+          printf 'LIBCLANG_PATH=%s\n' "$EXTRA_PATH" >> "$GITHUB_ENV"
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
+        with:
+          tool: cargo-nextest@0.9.122
+      - name: Run the complete test and doctest suites
+        run: |
+          type -a gcc
+          gcc --version
+          read -r -a test_args <<< "$FEATURES"
+          test_args+=(--target "$TARGET")
+          cargo nextest run --locked -p gix-reqwest --no-fail-fast "${test_args[@]}"
+          cargo test --locked -p gix-reqwest --doc "${test_args[@]}"

@@ -1,0 +1,23 @@
+name: Fork-only release mode probe
+on:
+  push:
+    branches: [codex/release-mode-probe-01a2ceac]
+permissions: {}
+jobs:
+  probe:
+    if: github.repository == 'EliahKagan/gitoxide'
+    name: ${{ matrix.scenario }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { scenario: allow, value: 'false' }
+          - { scenario: draft, value: 'TrUe' }
+          - { scenario: missing, value: "${{ vars.PROBE_UNSET_01A2CEAC }}" }
+          - { scenario: invalid, value: 'off' }
+          - { scenario: padded, value: 'false ' }
+          - { scenario: failed-check, value: '0' }
+    uses: ./.github/workflows/release-mode-case.yml
+    with:
+      value: ${{ matrix.value }}
+      fail-check: ${{ matrix.scenario == 'failed-check' }}

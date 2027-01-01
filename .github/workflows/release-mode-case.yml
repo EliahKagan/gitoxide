@@ -1,0 +1,51 @@
+name: Inert release mode check
+on:
+  workflow_call:
+    inputs:
+      value:
+        type: string
+        required: true
+      fail-check:
+        type: boolean
+        required: true
+permissions: {}
+defaults:
+  run:
+    shell: bash
+jobs:
+  create-release:
+    runs-on: ubuntu-slim
+    steps:
+      - name: Validate DRY_RUN_RELEASE
+        id: release-mode
+        env:
+          DRY_RUN_RELEASE: ${{ inputs.value }}
+        run: |
+          shopt -s nocasematch
+          case "$DRY_RUN_RELEASE" in
+          true | yes | 1 ) echo 'publish=false' >> "$GITHUB_OUTPUT" ;;
+          false | no | 0 ) echo 'publish=true' >> "$GITHUB_OUTPUT" ;;
+          * )
+            echo '::error::Set the Actions variable DRY_RUN_RELEASE to true, yes or 1 to keep a draft, or false, no or 0 to allow publication. Omit whitespace.'
+            exit 1
+            ;;
+          esac
+      - name: Draft marker
+        run: echo 'Would create a draft'
+    outputs:
+      publish: ${{ steps.release-mode.outputs.publish }}
+  installation:
+    needs: [create-release]
+    runs-on: ubuntu-slim
+    steps:
+      - run: echo 'Would run installation'
+  publish-release:
+    needs: [create-release]
+    runs-on: ubuntu-slim
+    steps:
+      - name: Simulate preceding check
+        if: inputs.fail-check
+        run: exit 1
+      - name: Publication marker
+        if: needs.create-release.outputs.publish == 'true'
+        run: echo "Would publish"

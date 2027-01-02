@@ -216,8 +216,9 @@ fn rust_children(parent: Node<'_>, source: &Arc<str>) -> Vec<Item> {
 }
 
 fn tuple_field(node: Node<'_>, visibility: Option<Node<'_>>, source: &Arc<str>) -> Item {
-    let start = visibility.map_or(node.start_byte(), |visibility| visibility.start_byte());
-    let mut header = indented(source, node, start..node.end_byte());
+    let first = visibility.unwrap_or(node);
+    let start = first.start_byte();
+    let mut header = indentation(source, first) + &sanitized(source, node, start..node.end_byte());
     if source.as_bytes().get(node.end_byte()) == Some(&b',') {
         header.push(',');
     }

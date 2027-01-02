@@ -858,3 +858,24 @@ fn many_declarations_on_one_line_do_not_repeat_the_whole_line() -> TestResult {
     );
     Ok(())
 }
+
+#[test]
+fn public_tuple_fields_stay_in_their_source_columns() -> TestResult {
+    let source = "struct Triple(
+    pub u32,
+    pub(crate) [u8; { secret_len(); 3 }],
+    u32,
+);";
+    let prepared = PreparedDiff::new("", source, Language::Rust)?;
+    assert_eq!(
+        text(&prepared, &Options::default()),
+        "\
++struct Triple(
++    pub u32,
++    pub(crate) [u8; { … }],
++    u32,
++);",
+        "fields start where their visibility does, and expressions in their types stay hidden"
+    );
+    Ok(())
+}

@@ -313,7 +313,9 @@ fn paired(before: &Item, after: &Item, depth: usize, options: &Options, format: 
         );
     }
     let unchanged = unchanged(before, after, options);
-    let headers = if !options.hide_modifications && format.omit_unchanged_parameters && !unchanged {
+    // Unchanged declarations can still differ in their indentation, or in whether a comma follows them.
+    let show_changes = !unchanged && !options.hide_modifications;
+    let headers = if show_changes && format.omit_unchanged_parameters {
         pruned_headers(before, after)
     } else {
         None
@@ -323,13 +325,13 @@ fn paired(before: &Item, after: &Item, depth: usize, options: &Options, format: 
         .map_or([before.header.as_str(), after.header.as_str()], |[before, after]| {
             [before.as_str(), after.as_str()]
         });
-    if !options.hide_modifications && old_header != new_header {
+    if show_changes && old_header != new_header {
         changed(old_header, new_header, options, format, out);
     } else {
-        let change = if unchanged || options.hide_modifications {
-            Change::Context
-        } else {
+        let change = if show_changes {
             Change::Modified
+        } else {
+            Change::Context
         };
         lines(new_header, change, out);
     }
@@ -344,7 +346,7 @@ fn paired(before: &Item, after: &Item, depth: usize, options: &Options, format: 
     } else {
         render(&before.children, &after.children, depth + 1, options, format, out);
     }
-    if !options.hide_modifications && before.footer != after.footer {
+    if show_changes && before.footer != after.footer {
         changed(&before.footer, &after.footer, options, format, out);
     } else {
         lines(&after.footer, Change::Context, out);

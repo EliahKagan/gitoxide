@@ -879,3 +879,37 @@ fn public_tuple_fields_stay_in_their_source_columns() -> TestResult {
     );
     Ok(())
 }
+
+#[test]
+fn unchanged_declarations_stay_context_when_their_line_changes() -> TestResult {
+    for (before, after, expected) in [
+        (
+            "struct A { x: u8 } struct B { y: u8 }",
+            "struct A { long: u8 } struct B { y: u8 }",
+            "\
+~struct A {
+-           x: u8
++           long: u8
+ }
+                       struct B {
+                                  …
+                       }",
+        ),
+        (
+            "enum Kind { First }",
+            "enum Kind { First, Second }",
+            "\
+~enum Kind {
+             First,
++                   Second
+ }",
+        ),
+    ] {
+        assert_eq!(
+            text(&PreparedDiff::new(before, after, Language::Rust)?, &Options::default()),
+            expected,
+            "moving a declaration, or adding a comma after it, doesn't change it"
+        );
+    }
+    Ok(())
+}

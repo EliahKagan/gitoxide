@@ -2860,6 +2860,7 @@ dependencies = [
  "tree-sitter-rust",
  "tree-sitter-toml-ng",
  "tui-markdown",
+ "unicode-segmentation",
 ]
 
 [[package]]

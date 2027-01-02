@@ -1,9 +1,12 @@
 use gix::diff::blob::{Algorithm, Diff, InternedInput, sources::words};
+use unicode_segmentation::UnicodeSegmentation;
 
 use super::{Change, Fragment, Line};
 
 pub(super) fn diff(before: &str, after: &str, omit_delimiters: bool) -> Vec<Line> {
-    let input = InternedInput::new(words(before), words(after));
+    let mut input = InternedInput::default();
+    input.update_before(whole_words(before));
+    input.update_after(whole_words(after));
     let mut changes = Diff::compute(Algorithm::Myers, &input);
     changes.postprocess_no_heuristic(&input);
     let mut output = vec![Line {
@@ -54,6 +57,25 @@ pub(super) fn diff(before: &str, after: &str, omit_delimiters: bool) -> Vec<Line
         Change::Context,
     );
     output
+}
+
+/// Split `text` into words, but never within a grapheme.
+/// An accent or joiner has no width without its base character, and `ratatui` doesn't draw such fragments.
+fn whole_words(text: &str) -> impl Iterator<Item = &str> {
+    let mut grapheme_ends = text
+        .grapheme_indices(true)
+        .map(|(start, grapheme)| start + grapheme.len());
+    let (mut start, mut word_end) = (0, 0);
+    words(text).filter_map(move |word| {
+        word_end += word.len();
+        if word_end <= start {
+            return None;
+        }
+        let end = grapheme_ends.find(|end| *end >= word_end)?;
+        let whole = &text[start..end];
+        start = end;
+        Some(whole)
+    })
 }
 
 fn append(output: &mut Vec<Line>, text: &str, change: Change) {

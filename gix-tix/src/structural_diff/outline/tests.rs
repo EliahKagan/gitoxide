@@ -465,6 +465,45 @@ secret_before";
 }
 
 #[test]
+fn highlighted_words_contain_whole_graphemes() -> TestResult {
+    for (before, after, expected) in [
+        ("cafe\u{301} a", "care\u{301} a", "# [-cafe\u{301}-]{+care\u{301}+} a"),
+        ("cafe a", "cafe\u{301} a", "# [-cafe-]{+cafe\u{301}+} a"),
+        (
+            "👩\u{200d}💻 a",
+            "👨\u{200d}💻 a",
+            "# [-👩\u{200d}💻-]{+👨\u{200d}💻+} a",
+        ),
+        (
+            "می\u{200c}خواهم",
+            "نمی\u{200c}خواهم",
+            "# [-می\u{200c}-]{+نمی\u{200c}+}خواهم",
+        ),
+        ("ที่นี่", "ที่นั่น", "# ที่[-นี่-]{+นั่น+}"),
+        ("foo_bar(a, b)", "foo_bar(a, c)", "# foo_bar(a, [-b-]{+c+})"),
+    ] {
+        let prepared = PreparedDiff::new(
+            &format!("# {before}\n\nold\n"),
+            &format!("# {after}\n\nnew\n"),
+            Language::Markdown,
+        )?;
+        let output = text(
+            &prepared,
+            &Options {
+                find_renames: true,
+                word_diff: true,
+                ..Options::default()
+            },
+        );
+        assert!(
+            output.contains(&format!("~{expected}")),
+            "characters aren't separated from their accents or joiners: {output}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn executable_expressions_and_macro_token_trees_are_hidden() -> TestResult {
     let before = "const CALLBACK: fn() -> i32 = || secret_before();
 const VALUE: i32 = { secret_before(); 1 };

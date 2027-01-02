@@ -156,7 +156,8 @@ fn same_items(before: &[Item], after: &[Item], options: &Options) -> bool {
     loop {
         match (before.next(), after.next()) {
             (None, None) => return true,
-            (Some(before), Some(after)) if unchanged(before, after, options) => {}
+            (Some(before), Some(after))
+                if unchanged(before, after, options) && before.content.other_before == after.content.other_before => {}
             _ => return false,
         }
     }
@@ -232,6 +233,17 @@ fn align<'a>(before: &'a [Item], after: &'a [Item], options: &Options) -> Vec<Pa
             pairs[added[right].0].0 = Some(removed[left].1);
         }
         pairs.retain(|(before, after)| before.is_some() || after.is_some());
+    }
+    // Like other items, show top-level Python code as removed and added if it moved.
+    if let Some(&(Some(before), Some(after))) = pairs.first()
+        && before.content == after.content
+        && pairs.iter().any(|&(before, after)| {
+            before
+                .zip(after)
+                .is_some_and(|(before, after)| before.content.other_before != after.content.other_before)
+        })
+    {
+        pairs.splice(..1, [(Some(before), None), (None, Some(after))]);
     }
     pairs
 }

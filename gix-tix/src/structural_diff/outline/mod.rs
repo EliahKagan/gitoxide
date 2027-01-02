@@ -10,6 +10,10 @@ mod renames;
 mod words;
 use parse::Item;
 
+/// How much work to do to find renames in all files rendered together, so that unusual ones can't block for long.
+/// It's in steps of the diff algorithm, and the slowest inputs known use it up in less than two seconds in a release build.
+pub const RENAME_BUDGET: usize = 500_000_000;
+
 /// Languages with a structural outline.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Language {
@@ -136,16 +140,23 @@ impl PreparedDiff {
     /// Render the cached outlines with the current settings. Identical outlines emit no rows.
     #[cfg(test)]
     pub fn render(&self, options: &Options) -> Vec<Line> {
-        self.render_with(options, RenderOptions::default())
+        self.render_with(options, RenderOptions::default(), &mut Some(RENAME_BUDGET))
     }
 
-    /// Render the cached outlines with optional changes to their presentation.
-    pub fn render_with(&self, options: &Options, format: RenderOptions) -> Vec<Line> {
+    /// Render the cached outlines with the current settings in `options`, presented according to `format`.
+    /// Share `rename_budget`, initially [`RENAME_BUDGET`], among all files rendered together. Once it doesn't suffice,
+    /// it becomes `None`, and no more renames are found.
+    pub fn render_with(
+        &self,
+        options: &Options,
+        format: RenderOptions,
+        rename_budget: &mut Option<usize>,
+    ) -> Vec<Line> {
         if !self.has_changes(options) {
             return Vec::new();
         }
         let mut lines = Vec::new();
-        render(&self.before, &self.after, 0, options, format, &mut lines);
+        render(&self.before, &self.after, 0, options, format, rename_budget, &mut lines);
         lines
     }
 }
@@ -172,7 +183,12 @@ fn unchanged(before: &Item, after: &Item, options: &Options) -> bool {
 
 type Pair<'a> = (Option<&'a Item>, Option<&'a Item>);
 
-fn align<'a>(before: &'a [Item], after: &'a [Item], options: &Options) -> Vec<Pair<'a>> {
+fn align<'a>(
+    before: &'a [Item],
+    after: &'a [Item],
+    options: &Options,
+    rename_budget: &mut Option<usize>,
+) -> Vec<Pair<'a>> {
     let before: Vec<_> = before
         .iter()
         .filter(|item| !options.production_only || !item.test_only)
@@ -228,6 +244,7 @@ fn align<'a>(before: &'a [Item], after: &'a [Item], options: &Options) -> Vec<Pa
         for (left, right) in renames::candidates(
             &removed.iter().map(|(_, item)| *item).collect::<Vec<_>>(),
             &added.iter().map(|(_, item)| *item).collect::<Vec<_>>(),
+            rename_budget,
         ) {
             pairs[removed[left].0] = (None, None);
             pairs[added[right].0].0 = Some(removed[left].1);
@@ -254,9 +271,10 @@ fn render(
     depth: usize,
     options: &Options,
     format: RenderOptions,
+    rename_budget: &mut Option<usize>,
     out: &mut Vec<Line>,
 ) {
-    let pairs = align(before, after, options);
+    let pairs = align(before, after, options, rename_budget);
     let context = options
         .context
         .get(depth)
@@ -279,7 +297,15 @@ fn render(
                 && let Some(slot) = filtered_children.get_mut(index)
             {
                 let children = slot.insert(Vec::new());
-                render(&before.children, &after.children, depth + 1, options, format, children);
+                render(
+                    &before.children,
+                    &after.children,
+                    depth + 1,
+                    options,
+                    format,
+                    rename_budget,
+                    children,
+                );
                 if children.is_empty() {
                     continue;
                 }
@@ -308,7 +334,7 @@ fn render(
                 out.extend(children);
                 lines(&after.footer, Change::Context, out);
             }
-            (Some(before), Some(after)) => paired(before, after, depth, options, format, out),
+            (Some(before), Some(after)) => paired(before, after, depth, options, format, rename_budget, out),
             (Some(before), None) => entire(before, Change::Removed, options, out),
             (None, Some(after)) => entire(after, Change::Added, options, out),
             (None, None) => unreachable!("each aligned entry has at least one side"),
@@ -316,7 +342,15 @@ fn render(
     }
 }
 
-fn paired(before: &Item, after: &Item, depth: usize, options: &Options, format: RenderOptions, out: &mut Vec<Line>) {
+fn paired(
+    before: &Item,
+    after: &Item,
+    depth: usize,
+    options: &Options,
+    format: RenderOptions,
+    rename_budget: &mut Option<usize>,
+    out: &mut Vec<Line>,
+) {
     if before.name != after.name {
         let indent: String = after.header.chars().take_while(|ch| matches!(ch, ' ' | '\t')).collect();
         lines(
@@ -355,7 +389,15 @@ fn paired(before: &Item, after: &Item, depth: usize, options: &Options, format: 
             omitted(child, out);
         }
     } else {
-        render(&before.children, &after.children, depth + 1, options, format, out);
+        render(
+            &before.children,
+            &after.children,
+            depth + 1,
+            options,
+            format,
+            rename_budget,
+            out,
+        );
     }
     if !options.hide_modifications && before.footer != after.footer {
         changed(&before.footer, &after.footer, options, format, out);

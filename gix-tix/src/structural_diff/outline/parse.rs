@@ -13,6 +13,8 @@ pub(super) struct Content {
     source: Arc<str>,
     range: Range<usize>,
     body: Range<usize>,
+    /// For top-level Python declarations, how many statements in `(top-level code)` precede them.
+    pub other_before: usize,
 }
 
 impl Content {
@@ -21,6 +23,7 @@ impl Content {
             source: Arc::clone(source),
             body: range.end..range.end,
             range,
+            other_before: 0,
         }
     }
 
@@ -452,15 +455,16 @@ fn rust_parameters(parameters: Node<'_>, source: &str) -> Vec<Parameter> {
 
 /// Outline the Python file `source`, whose syntax tree starts at `root`.
 ///
-/// Statements that aren't outlined have no item that could be marked as changed, so gather them into one. That can't tell
-/// if they moved past a declaration, but an item for each run of them would mark unchanged code as changed whenever a
-/// declaration is added in between.
+/// Statements that aren't outlined have no item that could be marked as changed, so gather them into one. An item for each
+/// run of them would mark unchanged code as changed whenever a declaration is added in between. Instead, count how many
+/// precede each declaration, to tell if they moved past it.
 fn python(root: Node<'_>, source: &Arc<str>) -> Vec<Item> {
     let mut items = Vec::new();
     let mut other = Vec::new();
     let mut cursor = root.walk();
     for node in root.named_children(&mut cursor) {
-        if let Some(item) = python_item(node, source) {
+        if let Some(mut item) = python_item(node, source) {
+            item.content.other_before = other.len();
             items.push(item);
         } else if !node.is_extra() {
             // Everything but comments and line continuations.

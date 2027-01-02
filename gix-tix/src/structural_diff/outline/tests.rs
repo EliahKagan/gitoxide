@@ -271,8 +271,6 @@ if __name__ == '__main__':
             format!("~{item}\n def main(): …"),
         ),
         (script, &script.replace("comment", "other\n\n\\"), String::new()),
-        // This is a known limitation.
-        ("run(); x = 1", "x = 1; run()", String::new()),
     ] {
         let prepared = PreparedDiff::new(before, after, Language::Python)?;
         assert!(prepared.has_code(&options), "top-level code counts as production code");
@@ -282,6 +280,87 @@ if __name__ == '__main__':
             "statements without an outline are marked together, without their text: {before:?} -> {after:?}"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn python_top_level_code_is_marked_if_it_moved_past_a_declaration() -> TestResult {
+    let source = "
+import service
+config = service.load()
+service.sanitize(config)
+app = service.create(config)
+def helper(): pass
+class Handler: pass
+service.run(app)
+";
+    let app = "app = service.create(config)\n";
+    let helper = "def helper(): pass\n";
+    let handler = "class Handler: pass\n";
+    let sanitize = "service.sanitize(config)\n";
+    let moved_after = |line: &str| source.replace(sanitize, "").replace(line, &format!("{line}{sanitize}"));
+    let past_binding = moved_after(app);
+    let past_function = moved_after(helper);
+    let past_class = moved_after(handler);
+
+    let moved = "-(top-level code)\n+(top-level code)";
+    let mut options = Options {
+        context: vec![0],
+        find_renames: true,
+        ..Options::default()
+    };
+    for (before, after, expected) in [
+        (source, &past_binding, format!("{moved}\n …")),
+        (&past_binding, &past_function, format!("{moved}\n …")),
+        (&past_function, &past_class, format!("{moved}\n …")),
+        (&past_class, &past_function, format!("{moved}\n …")),
+        // Other changes don't hide a move.
+        (
+            source,
+            &past_binding.replace("helper(): pass", "helper(): return 1"),
+            format!("{moved}\n …\n~def helper(): …\n …"),
+        ),
+        (
+            source,
+            &past_binding.replace(helper, ""),
+            format!("{moved}\n …\n-def helper(): …\n …"),
+        ),
+        (
+            source,
+            &past_binding.replace("run(app)", "run(app, 1)"),
+            "~(top-level code)\n …".into(),
+        ),
+        // Other changes don't look like a move.
+        (
+            source,
+            &source.replace("helper(): pass", "helper(): return 1"),
+            " …\n~def helper(): …\n …".into(),
+        ),
+        (
+            source,
+            &source.replace("helper", "renamed"),
+            " …\n~[renamed: helper -> renamed]\n-def helper(): …\n+def renamed(): …\n …".into(),
+        ),
+        (source, &source.replace(app, ""), " …\n-app = …\n …".into()),
+        (&source.replace(app, ""), &source.into(), " …\n+app = …\n …".into()),
+        (
+            source,
+            &format!("{handler}{}", source.replace(handler, "")),
+            " …\n+class Handler:\n …\n-class Handler:".into(),
+        ),
+    ] {
+        assert_eq!(
+            text(&PreparedDiff::new(before, after, Language::Python)?, &options),
+            expected,
+            "only moves and changes of top-level code mark it: {before} -> {after}"
+        );
+    }
+    options.hide_modifications = true;
+    assert_eq!(
+        text(&PreparedDiff::new(source, &past_binding, Language::Python)?, &options),
+        format!("{moved}\n …"),
+        "like for other items, a move isn't hidden as a modification"
+    );
     Ok(())
 }
 

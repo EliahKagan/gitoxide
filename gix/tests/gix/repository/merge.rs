@@ -274,10 +274,10 @@ fn tree_merge_options_diff_algorithm() -> TestResult {
 
     let Some(fixture) =
         gix_testtools::scripted_fixture_read_only_with_git_version("make_diff_algorithm_merge_repo.sh", |version| {
-            version >= (2, 47, 0)
+            version >= (2, 50, 0)
         })?
     else {
-        // Before, `git merge` ignored `diff.algorithm`.
+        // Before, the `ort` strategy of `git merge` always used histogram, ignoring `diff.algorithm`.
         return Ok(());
     };
     let tree_ids = std::fs::read_to_string(fixture.join("trees"))?

@@ -647,12 +647,15 @@ fn text<'a>(source: &'a str, node: Node<'_>) -> &'a str {
 }
 
 /// Whitespace that keeps `node` in the same column as in `source`, the text it was parsed from.
+/// A byte order mark doesn't take up a column.
 ///
 /// This is limited, as repeating it for each of many declarations on a line could use too much memory.
 fn indentation(source: &str, node: Node<'_>) -> String {
     const MAX_WIDTH: usize = 256;
     let prefix = &source[node.start_byte() - node.start_position().column..node.start_byte()];
     prefix
+        .strip_prefix('\u{feff}')
+        .unwrap_or(prefix)
         .chars()
         .map(|c| if c.is_whitespace() { c } else { ' ' })
         .take(MAX_WIDTH)

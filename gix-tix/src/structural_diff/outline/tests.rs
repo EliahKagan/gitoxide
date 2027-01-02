@@ -913,3 +913,20 @@ fn unchanged_declarations_stay_context_when_their_line_changes() -> TestResult {
     }
     Ok(())
 }
+
+#[test]
+fn byte_order_marks_do_not_indent_the_first_declaration() -> TestResult {
+    for (source, language, expected) in [
+        ("mod m {}", Language::Rust, "+mod m {\n+}"),
+        ("a = 1", Language::Python, "+a = …"),
+        ("a = 1", Language::Toml, "+a = …"),
+    ] {
+        let prepared = PreparedDiff::new("", &format!("\u{feff}{source}"), language)?;
+        assert_eq!(
+            text(&prepared, &Options::default()),
+            expected,
+            "a byte order mark takes up no column in {language:?}"
+        );
+    }
+    Ok(())
+}

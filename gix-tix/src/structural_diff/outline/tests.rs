@@ -1,5 +1,10 @@
-use super::{Change, Language, Options, PreparedDiff, RenderOptions};
+use super::{Change, Language, Options, PreparedDiff, RenderOptions, terminal_text};
 use gix_testtools::TestResult;
+use ratatui::{
+    buffer::{Buffer, Cell},
+    layout::Rect,
+    widgets::{Paragraph, Widget},
+};
 
 fn text(prepared: &PreparedDiff, options: &Options) -> String {
     display(prepared.render(options))
@@ -501,6 +506,55 @@ fn highlighted_words_contain_whole_graphemes() -> TestResult {
         );
     }
     Ok(())
+}
+
+#[test]
+fn invisible_changes_are_escaped() -> TestResult {
+    let names = PreparedDiff::new("\"serde\" = 1\n", "\"ser\u{200b}de\" = 1\n", Language::Toml)?;
+    let output = text(
+        &names,
+        &Options {
+            find_renames: true,
+            ..Options::default()
+        },
+    );
+    assert!(
+        output.contains(r#"[renamed: "serde" -> "ser\u{200b}de"]"#),
+        "names which differ only in an invisible character look different: {output}"
+    );
+    Ok(())
+}
+
+#[test]
+fn only_text_that_would_not_be_drawn_is_escaped() {
+    let mut buffer = Buffer::empty(Rect::new(0, 0, 16, 1));
+    // The remaining planes are unassigned or for private use.
+    let assigned = ('\0'..='\u{3ffff}').chain('\u{e0000}'..='\u{effff}');
+    for ch in assigned.filter(|ch| !matches!(ch, '\t' | ' ')) {
+        let escaped = terminal_text(&format!("a{ch}b"));
+        buffer.reset();
+        Paragraph::new(escaped.as_str()).render(buffer.area, &mut buffer);
+        // Cells that are empty or covered by a wide character contain a space.
+        let drawn: String = buffer
+            .content
+            .iter()
+            .map(Cell::symbol)
+            .filter(|symbol| *symbol != " ")
+            .collect();
+        assert_eq!(drawn, escaped, "{ch:?} is drawn, either as it is or escaped");
+    }
+
+    for text in [
+        "\tשלום",
+        "می\u{200c}خواهم",
+        "हिन्दी",
+        "cafe\u{301}",
+        "👩\u{200d}💻",
+        "❤\u{fe0f}",
+        "🏴\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}",
+    ] {
+        assert_eq!(terminal_text(text), text, "visible text remains intact");
+    }
 }
 
 #[test]

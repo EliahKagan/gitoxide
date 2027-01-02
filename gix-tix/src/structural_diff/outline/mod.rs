@@ -4,6 +4,8 @@ use std::path::Path;
 
 use gix::diff::blob::{Algorithm, Diff, InternedInput};
 use gix::error::{Result, ResultExt, message};
+use ratatui::text::Span;
+use unicode_segmentation::UnicodeSegmentation;
 
 mod parse;
 mod renames;
@@ -436,13 +438,15 @@ fn lines(text: &str, change: Change, out: &mut Vec<Line>) {
     }));
 }
 
+/// Escape the parts of `text` that wouldn't be visible: control characters, and graphemes without any width.
+/// `ratatui` silently drops the latter, like bidirectional controls. Joiners in emoji are part of a wider grapheme.
 fn terminal_text(text: &str) -> String {
     let mut out = String::new();
-    for ch in text.chars() {
-        if ch.is_control() && ch != '\t' {
-            out.extend(ch.escape_default());
+    for grapheme in text.graphemes(true) {
+        if grapheme != "\t" && (grapheme.contains(char::is_control) || Span::raw(grapheme).width() == 0) {
+            out.extend(grapheme.chars().flat_map(char::escape_default));
         } else {
-            out.push(ch);
+            out.push_str(grapheme);
         }
     }
     out
